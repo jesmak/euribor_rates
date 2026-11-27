@@ -1,0 +1,183 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Euribor-korot",
+        "description": "Seurattava korkojakso ja se, kuinka kaukaa historia luetaan.",
+        "data": {
+          "maturity": "Korkojakso",
+          "days": "Tuotavan historian pituus päivinä"
+        },
+        "data_description": {
+          "maturity": "Korkojaksolle luodaan kolme sensoria. Ne näyttävät koron, sen julkaisupäivän ja historian.",
+          "days": "Kuinka kauas taaksepäin historia ulottuu, päivinä. Se kirjoitetaan uudelleen aina, kun uusia korkoja julkaistaan."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Euribor-korot on jo lisätty. Lisää uudet korkojaksot siihen."
+    }
+  },
+  "config_subentries": {
+    "maturity": {
+      "initiate_flow": {
+        "user": "Lisää korkojakso"
+      },
+      "entry_type": "Korkojakso",
+      "step": {
+        "user": {
+          "title": "Korkojakso",
+          "description": "Seurattava korkojakso ja se, kuinka kaukaa historia luetaan.",
+          "data": {
+            "maturity": "Korkojakso",
+            "days": "Tuotavan historian pituus päivinä"
+          },
+          "data_description": {
+            "maturity": "Korkojaksolle luodaan kolme sensoria. Ne näyttävät koron, sen julkaisupäivän ja historian.",
+            "days": "Kuinka kauas taaksepäin historia ulottuu, päivinä. Se kirjoitetaan uudelleen aina, kun uusia korkoja julkaistaan."
+          }
+        },
+        "reconfigure": {
+          "title": "Korkojakso",
+          "description": "Kuinka kaukaa korkojakson {maturity} historia luetaan. Tallentaminen lukee sen uudelleen.",
+          "data": {
+            "days": "Tuotavan historian pituus päivinä"
+          },
+          "data_description": {
+            "days": "Kuinka kauas taaksepäin historia ulottuu, päivinä. Se kirjoitetaan uudelleen aina, kun uusia korkoja julkaistaan."
+          }
+        }
+      },
+      "abort": {
+        "already_configured": "Tätä korkojaksoa seurataan jo.",
+        "all_configured": "Kaikkia korkojaksoja seurataan jo.",
+        "reconfigure_successful": "Tallennettu."
+      }
+    },
+    "loan": {
+      "initiate_flow": {
+        "user": "Lisää laina"
+      },
+      "entry_type": "Laina",
+      "step": {
+        "user": {
+          "title": "Laina",
+          "description": "Laina, joka on sidottu euriboriin. Korko asetetaan korkojakson vaihtuessa tarkistuspäivän euriboriin.",
+          "data": {
+            "name": "Nimi",
+            "maturity": "Viitekorko",
+            "margin": "Marginaali",
+            "start_date": "Lainan alkupäivä",
+            "lock_days": "Koron lukitus ennen tarkistuspäivää"
+          },
+          "data_description": {
+            "name": "Lainalle luodaan tämänniminen laite. Sen sensorit näyttävät lainan koron, euriborin johon se on sidottu, koron uusimmalla euriborilla ja seuraavan tarkistuspäivän.",
+            "maturity": "Euribor, jota laina seuraa. 12 kuukauden lainan korko tarkistetaan kerran vuodessa, 3 kuukauden neljä kertaa vuodessa, jne.",
+            "margin": "Pankin marginaali, joka lisätään euriboriin.",
+            "start_date": "Päivä, jona laina nostettiin. Korko tarkistetaan sen mukaan, ja kaavio näyttää lainan korot siitä alkaen.",
+            "lock_days": "Montako pankkipäivää ennen tarkistuspäivää pankki lukitsee euriborin, lainan ehtojen mukaan. 0 käyttää tarkistuspäivän arvoa suoraan."
+          }
+        },
+        "reconfigure": {
+          "title": "Laina",
+          "description": "Laina, joka on sidottu euriboriin. Korko asetetaan korkojakson vaihtuessa tarkistuspäivän euriboriin.",
+          "data": {
+            "name": "Nimi",
+            "maturity": "Viitekorko",
+            "margin": "Marginaali",
+            "start_date": "Lainan alkupäivä",
+            "lock_days": "Koron lukitus ennen tarkistuspäivää"
+          },
+          "data_description": {
+            "name": "Lainan laitteen nimi.",
+            "maturity": "Euribor, jota laina seuraa. 12 kuukauden lainan korko tarkistetaan kerran vuodessa, 3 kuukauden neljä kertaa vuodessa, jne.",
+            "margin": "Pankin marginaali, joka lisätään euriboriin.",
+            "start_date": "Päivä, jona laina nostettiin. Korko tarkistetaan sen mukaan, ja kaavio näyttää lainan korot siitä alkaen.",
+            "lock_days": "Montako pankkipäivää ennen tarkistuspäivää pankki lukitsee euriborin, lainan ehtojen mukaan. 0 käyttää tarkistuspäivän arvoa suoraan."
+          }
+        }
+      },
+      "error": {
+        "name_missing": "Anna lainalle nimi.",
+        "start_in_future": "Alkupäivä ei voi olla tulevaisuudessa."
+      },
+      "abort": {
+        "reconfigure_successful": "Tallennettu."
+      }
+    },
+    "ecb": {
+      "initiate_flow": {
+        "user": "Lisää EKP:n korko"
+      },
+      "entry_type": "EKP:n korko",
+      "step": {
+        "user": {
+          "title": "EKP:n talletuskorko",
+          "description": "Euroopan keskuspankin talletuskorko ja kuinka kaukaa sen historia luetaan.",
+          "data": {
+            "days": "Tuotava historia päivinä"
+          },
+          "data_description": {
+            "days": "Kuinka kauas historia ulottuu, päivinä."
+          }
+        },
+        "reconfigure": {
+          "title": "EKP:n talletuskorko",
+          "description": "Kuinka kaukaa EKP:n talletuskoron historia luetaan.",
+          "data": {
+            "days": "Tuotava historia päivinä"
+          },
+          "data_description": {
+            "days": "Kuinka kauas historia ulottuu, päivinä."
+          }
+        }
+      },
+      "abort": {
+        "already_configured": "EKP:n korkoa seurataan jo.",
+        "reconfigure_successful": "Tallennettu."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "published": {
+        "name": "Julkaistu"
+      },
+      "history": {
+        "name": "Historia"
+      },
+      "reference_rate": {
+        "name": "Viitekorko"
+      },
+      "change": {
+        "name": "Muutos uusimmalla euriborilla"
+      },
+      "rate_today": {
+        "name": "Korko uusimmalla euriborilla"
+      },
+      "next_reset": {
+        "name": "Seuraava koron tarkistus"
+      }
+    }
+  },
+  "device": {
+    "maturity_1_week": {
+      "name": "Euribor 1 viikko"
+    },
+    "maturity_1_month": {
+      "name": "Euribor 1 kuukausi"
+    },
+    "maturity_3_months": {
+      "name": "Euribor 3 kuukautta"
+    },
+    "maturity_6_months": {
+      "name": "Euribor 6 kuukautta"
+    },
+    "maturity_12_months": {
+      "name": "Euribor 12 kuukautta"
+    },
+    "ecb_deposit_facility": {
+      "name": "EKP:n talletuskorko"
+    }
+  }
+}

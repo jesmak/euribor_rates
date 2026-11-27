@@ -1,0 +1,20 @@
+{
+  "domain": "euribor_rates",
+  "name": "Euribor rates",
+  "after_dependencies": [
+    "recorder"
+  ],
+  "categories": ["finance"],
+  "codeowners": [
+    "@jesmak"
+  ],
+  "config_flow": true,
+  "dependencies": ["http", "lovelace", "websocket_api"],
+  "documentation": "https://github.com/jesmak/euribor_rates",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/jesmak/euribor_rates/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "2.3.0"
+}
