@@ -148,7 +148,7 @@ included, so its history has one for each day too.
 ### The history
 
 Every rate is written into the statistics of the history sensor, one value for each published day, under the day the
-rate is for. The Euribor card draws it, and so do Home Assistant's own statistics graph card and apexcharts-card.
+rate is for. The Euribor card draws it, and so does Home Assistant's own statistics graph card.
 Euribor has no rate on weekends and holidays, so they have no value either.
 
 The rates are kept apart from the rate sensor because each rate is published on the next working day. The rate sensor
@@ -233,41 +233,12 @@ loans_on_chart: markers
 ecb: none
 ```
 
-A chart of the rates with [apexcharts-card](https://github.com/RomRider/apexcharts-card), which reads the history
-sensor's statistics. The rate sensor is a second series that only shows the newest rate in the header:
-
-```yaml
-type: custom:apexcharts-card
-graph_span: 365d
-header:
-  show: true
-  title: Euribor 12 months
-  show_states: true
-series:
-  - entity: sensor.euribor_12_months_history
-    name: Euribor 12 months
-    statistics:
-      type: mean
-      period: day
-    unit: "%"
-    stroke_width: 1
-    float_precision: 3
-    show:
-      in_header: false
-  - entity: sensor.euribor_12_months
-    name: Newest rate
-    float_precision: 3
-    show:
-      in_chart: false
-      in_header: raw
-```
-
 ## Upgrading from 2.0
 
 **Point your charts at the history sensor.** In 2.0 the rates were kept in the rate sensor's statistics, where they
 were mixed with Home Assistant's own statistics of what the sensor showed. A chart on `sensor.euribor_12_months`
 keeps working but shows those mixed values. Change its `entity` to `sensor.euribor_12_months_history` and add
-`unit: '%'`, as in the apexcharts example above. The history sensor is new, so its ID follows Home Assistant's
+`unit: '%'`. The history sensor is new, so its ID follows Home Assistant's
 language and may differ from the example. It reads the whole history on the first update after upgrading. The rate
 sensor's existing statistics are left as they were, and the other sensors keep their IDs.
 
