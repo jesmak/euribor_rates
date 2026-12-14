@@ -2051,6 +2051,15 @@ var styles = [
             text-overflow: ellipsis;
         }
 
+        /* Centred on the digits, whose middle is 0.36em above the baseline. */
+        .arrow {
+            width: 0.8em;
+            height: 0.8em;
+            margin: 0 0.2em;
+            vertical-align: -0.04em;
+            fill: currentColor;
+        }
+
         button {
             font: inherit;
             color: inherit;
@@ -2166,7 +2175,7 @@ var styles = [
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 12px;
+            gap: 8px;
         }
         .loan + .loan {
             border-top: 1px solid var(--divider-color);
@@ -2727,7 +2736,11 @@ var EuriborCard = class extends i4 {
   /** What the loan's rate would change by at the newest Euribor, and to. A rise is red, as a borrower sees it. */
   change(loan) {
     const tone = !loan.change ? "" : loan.change > 0 ? "up" : "down";
-    return b2`<b class=${tone}>${this.signed(loan.change)}</b> → ${this.percent(loan.rateToday, 3)}`;
+    return b2`<b class=${tone}>${this.signed(loan.change)}</b>
+            <svg class="arrow" viewBox="4 4 16 16" aria-hidden="true">
+                <path d="M4,11V13H16L10.5,18.5L11.92,19.92L19.84,12L11.92,4.08L10.5,5.5L16,11H4Z"></path>
+            </svg>
+            ${this.percent(loan.rateToday, 3)}`;
   }
   resetDay(loan) {
     if (!loan.nextReset) {

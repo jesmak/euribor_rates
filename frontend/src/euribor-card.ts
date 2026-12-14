@@ -384,7 +384,11 @@ export class EuriborCard extends LitElement {
     /** What the loan's rate would change by at the newest Euribor, and to. A rise is red, as a borrower sees it. */
     private change(loan: Loan): TemplateResult {
         const tone = !loan.change ? "" : loan.change > 0 ? "up" : "down";
-        return html`<b class=${tone}>${this.signed(loan.change)}</b> → ${this.percent(loan.rateToday, 3)}`;
+        return html`<b class=${tone}>${this.signed(loan.change)}</b>
+            <svg class="arrow" viewBox="4 4 16 16" aria-hidden="true">
+                <path d="M4,11V13H16L10.5,18.5L11.92,19.92L19.84,12L11.92,4.08L10.5,5.5L16,11H4Z"></path>
+            </svg>
+            ${this.percent(loan.rateToday, 3)}`;
     }
 
     private resetDay(loan: Loan): string {
