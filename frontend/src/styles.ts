@@ -57,6 +57,15 @@ export const styles = [
             text-overflow: ellipsis;
         }
 
+        /* Centred on the digits, whose middle is 0.36em above the baseline. */
+        .arrow {
+            width: 0.8em;
+            height: 0.8em;
+            margin: 0 0.2em;
+            vertical-align: -0.04em;
+            fill: currentColor;
+        }
+
         button {
             font: inherit;
             color: inherit;
@@ -172,7 +181,7 @@ export const styles = [
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 12px;
+            gap: 8px;
         }
         .loan + .loan {
             border-top: 1px solid var(--divider-color);
