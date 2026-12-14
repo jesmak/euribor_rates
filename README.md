@@ -69,6 +69,8 @@ any of its settings. A loan doesn't need its maturity to be followed as well.
 | Margin                       | number | The bank's margin, in percent, added to Euribor                                |             |
 | Loan start date              | date   | The day the loan was drawn down, which its resets are counted from             |             |
 | Rate locked before the reset | number | How many banking days before the reset day the bank locks the Euribor, 0 to 10 | 0           |
+| Rounding step                | number | The step the bank rounds the loan's rate to, such as 0.125. 0 doesn't round it | 0           |
+| Rounding direction           | enum   | To the nearest step, up or down. To the nearest, an exact half goes up         | nearest     |
 
 The rate is reset once per maturity, so a 12 month loan once a year, a 6 month one twice and a 3 month one four times.
 The first reset is on the start date, and each one after it falls on the same day of the month, or on the month's last
@@ -84,6 +86,10 @@ Some banks lock the rate of an earlier day, such as two banking days before the 
 **Rate locked before the reset** to match. The banking days are counted as the days that have a Euribor rate, so
 weekends and holidays are skipped. With 2, a reset on a Tuesday locks the rate of the Friday before, and the loan takes
 it as soon as Monday's rate is out.
+
+Some banks round the loan's rate to a step. What is rounded is the sum of Euribor and the margin, so with a step of 0.125
+a Euribor of 3.561 and a margin of 0.5 make 4.000 to the nearest step and 4.125 up. Check your loan's terms for the step
+and the direction.
 
 ### The ECB's rate
 
@@ -120,20 +126,22 @@ running as the rate came, it is the time of the file's latest save, which can be
 
 Each loan has a device of its own, named as the loan, with five sensors. For a loan called Home loan:
 
-| Sensor                                          | What it holds                                               |
-| ----------------------------------------------- | ----------------------------------------------------------- |
-| `sensor.home_loan`                              | The loan's interest rate, the locked Euribor and the margin |
-| `sensor.home_loan_reference_rate`               | The Euribor the rate is locked to                           |
-| `sensor.home_loan_rate_at_the_newest_euribor`   | The rate the loan would have at the newest Euribor          |
-| `sensor.home_loan_change_at_the_newest_euribor` | The newest Euribor less the locked one                      |
-| `sensor.home_loan_next_reset`                   | The day the rate is next reset, as a date                   |
+| Sensor                                          | What it holds                                                  |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `sensor.home_loan`                              | The loan's interest rate, the locked Euribor and the margin    |
+| `sensor.home_loan_reference_rate`               | The Euribor the rate is locked to                              |
+| `sensor.home_loan_rate_at_the_newest_euribor`   | The rate the loan would have at the newest Euribor             |
+| `sensor.home_loan_change_at_the_newest_euribor` | How much the loan's rate would change by at the newest Euribor |
+| `sensor.home_loan_next_reset`                   | The day the rate is next reset, as a date                      |
 
-The interest rate sensor carries `margin`, `maturity`, `start_date`, `lock_days`, `reset_date` and `pending` as
-attributes, and the reference rate sensor `rate_date`, `reset_date` and `pending`. `reset_date` is the reset that locked
-the rate and `rate_date` the day of the Euribor it locked.
-`pending` is true while a newer reset's rate isn't out yet, and the rates are still the previous reset's. The rate at
-the newest Euribor carries that Euribor's day as `latest_date`. Like the maturities' sensors, their names and the IDs
-of new sensors follow Home Assistant's language.
+For a loan with rounding, the interest rate, the rate at the newest Euribor and the change are all of the rounded rates.
+
+The interest rate sensor carries `margin`, `maturity`, `start_date`, `lock_days`, `rounding_step`, `rounding`,
+`reset_date` and `pending` as attributes, and the reference rate sensor `rate_date`, `reset_date` and `pending`.
+`reset_date` is the reset that locked the rate and `rate_date` the day of the Euribor it locked. `pending` is true
+while a newer reset's rate isn't out yet, and the rates are still the previous reset's. The rate at the newest Euribor
+carries that Euribor's day as `latest_date`. Like the maturities' sensors, their names and the IDs of new sensors follow
+Home Assistant's language.
 
 ### The ECB's rate
 

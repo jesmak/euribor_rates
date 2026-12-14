@@ -699,25 +699,25 @@ function points(rows, timeZone) {
   }
   return result.sort((a3, b3) => a3.day.localeCompare(b3.day));
 }
-function moment(day) {
-  return Date.parse(`${day}T12:00:00Z`);
+function moment(day2) {
+  return Date.parse(`${day2}T12:00:00Z`);
 }
 function dayOf(time) {
   return new Date(time).toISOString().slice(0, 10);
 }
 var DAY = 864e5;
-function addMonths(day, months) {
-  const [year, month, date] = day.split("-").map(Number);
+function addMonths(day2, months) {
+  const [year, month, date] = day2.split("-").map(Number);
   const total = year * 12 + (month - 1) + months;
   const newYear = Math.floor(total / 12);
   const newMonth = total - newYear * 12;
   const last = new Date(Date.UTC(newYear, newMonth + 1, 0)).getUTCDate();
   return `${String(newYear).padStart(4, "0")}-${String(newMonth + 1).padStart(2, "0")}-${String(Math.min(date, last)).padStart(2, "0")}`;
 }
-function valueOn(series, day) {
+function valueOn(series, day2) {
   let found;
   for (const point of series) {
-    if (point.day > day) {
+    if (point.day > day2) {
       break;
     }
     found = point;
@@ -746,38 +746,45 @@ function rangeStart(range, series, today) {
   const months = RANGES.find(({ key }) => key === range)?.months ?? 0;
   return months ? addMonths(today, -months) : series[0]?.day ?? today;
 }
-function maturityBefore(maturity, day) {
+function maturityBefore(maturity, day2) {
   const [, count, unit] = /^(\d+) (week|month)s?$/.exec(maturity) ?? [];
   if (!count) {
     return void 0;
   }
-  return unit === "week" ? dayOf(moment(day) - Number(count) * 7 * DAY) : addMonths(day, -Number(count));
+  return unit === "week" ? dayOf(moment(day2) - Number(count) * 7 * DAY) : addMonths(day2, -Number(count));
 }
-function changeSince(series, day) {
+function changeSince(series, day2) {
   const newest = series.at(-1);
-  const then = day && valueOn(series, day);
+  const then = day2 && valueOn(series, day2);
   return newest && then ? newest.value - then.value : void 0;
 }
 function changeOver(series, start) {
   return changeSince(series, start) ?? changeSince(series, series[0]?.day);
 }
-function nearest(series, day) {
-  const index = series.findIndex((point) => point.day >= day);
+function nearest(series, day2) {
+  const index = series.findIndex((point) => point.day >= day2);
   const after = series[index];
   const before = index < 0 ? series.at(-1) : series[index - 1];
   if (!before || !after) {
     return before ?? after;
   }
-  return moment(day) - moment(before.day) < moment(after.day) - moment(day) ? before : after;
+  return moment(day2) - moment(before.day) < moment(after.day) - moment(day2) ? before : after;
 }
 function periodsFrom(result) {
   const periods = result?.periods;
   if (!Array.isArray(periods)) {
     return [];
   }
-  const day = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const day2 = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
   return periods.flatMap(
-    (period) => day(period.reset) && day(period.until) && day(period.rate_date) && typeof period.rate === "number" ? [{ reset: period.reset, until: period.until, locked: { day: period.rate_date, value: period.rate } }] : []
+    (period) => day2(period.reset) && day2(period.until) && day2(period.rate_date) && typeof period.rate === "number" ? [
+      {
+        reset: period.reset,
+        until: period.until,
+        locked: { day: period.rate_date, value: period.rate },
+        rate: typeof period.loan_rate === "number" ? period.loan_rate : void 0
+      }
+    ] : []
   );
 }
 function steps(series) {
@@ -868,8 +875,8 @@ function pointer(input, s4, point) {
 }
 function axis(s4, width, texts) {
   return axisDays(s4, width).map(
-    ({ day, kind }) => b2`<span style="left: ${s4.x(moment(day)).toFixed(1)}px"
-                >${kind === "day" ? texts.day(day) : kind === "year" ? day.slice(0, 4) : texts.month(day)}</span
+    ({ day: day2, kind }) => b2`<span style="left: ${s4.x(moment(day2)).toFixed(1)}px"
+                >${kind === "day" ? texts.day(day2) : kind === "year" ? day2.slice(0, 4) : texts.month(day2)}</span
             >`
   );
 }
@@ -1011,12 +1018,14 @@ function loans(hass, maturity, siblings) {
       rate: number(state.state),
       margin: Number(attributes.margin),
       maturity,
-      reset: text(attributes.reset_date),
+      reset: day(attributes.reset_date),
       pending: attributes.pending === true,
       locked: number(reference?.state),
+      roundingStep: Number(attributes.rounding_step ?? 0),
+      rounding: typeof attributes.rounding === "string" ? attributes.rounding : void 0,
       rateToday: number(own2.rate_today ? hass.states[own2.rate_today]?.state : void 0),
       change: number(own2.change ? hass.states[own2.change]?.state : void 0),
-      nextReset: text(own2.next_reset ? hass.states[own2.next_reset]?.state : void 0)
+      nextReset: day(own2.next_reset ? hass.states[own2.next_reset]?.state : void 0)
     });
   }
   return result.sort((a3, b3) => a3.name.localeCompare(b3.name));
@@ -1034,25 +1043,25 @@ function number(value) {
   const parsed = value === void 0 ? NaN : Number(value);
   return Number.isFinite(parsed) && value !== "" ? parsed : void 0;
 }
-function text(value) {
+function day(value) {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : void 0;
 }
 
 // src/editor-parts.ts
-function helperOf(text2, name) {
+function helperOf(text, name) {
   const key = `editor.${name}_helper`;
-  const helper = text2(key);
+  const helper = text(key);
   return helper === key ? void 0 : helper;
 }
-function dropdown(name, values, text2) {
+function dropdown(name, values, text) {
   return {
     name,
     required: true,
-    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text2(`editor.${name}_${value}`) })) } }
+    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text(`editor.${name}_${value}`) })) } }
   };
 }
-function layoutField(layouts, text2) {
-  return dropdown("layout", layouts, text2);
+function layoutField(layouts, text) {
+  return dropdown("layout", layouts, text);
 }
 function interactionsSection() {
   return {
@@ -1266,17 +1275,17 @@ var LANGUAGES = Object.fromEntries(
 );
 var LANGUAGE_CODES = Object.keys(LANGUAGES).sort();
 function translate(language, key, replacements = {}) {
-  let text2 = own(language, key) ?? read(LANGUAGES.en, key) ?? key;
+  let text = own(language, key) ?? read(LANGUAGES.en, key) ?? key;
   for (const [name, value] of Object.entries(replacements)) {
-    text2 = text2.replace(`{${name}}`, value);
+    text = text.replace(`{${name}}`, value);
   }
-  return text2;
+  return text;
 }
 function own(language, key) {
   for (const code of languageCodes(language)) {
-    const text2 = read(LANGUAGES[code], key);
-    if (text2 !== void 0) {
-      return text2;
+    const text = read(LANGUAGES[code], key);
+    if (text !== void 0) {
+      return text;
     }
   }
   return void 0;
@@ -1344,21 +1353,21 @@ function formatNumber(hass, value, digits, signed = false) {
 function percentSign(hass) {
   return ["cs", "de", "fi", "fr", "sk", "sv"].includes(languageOf(hass)) ? " %" : "%";
 }
-function formatDate(hass, day, kind, options) {
+function formatDate(hass, day2, kind, options) {
   const language = languageOf(hass);
   return once(`${language}|${kind}`, () => new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" })).format(
-    Date.parse(`${day}T12:00:00Z`)
+    Date.parse(`${day2}T12:00:00Z`)
   );
 }
-function formatDay(hass, day) {
-  return formatDate(hass, day, "day", { day: "numeric", month: "numeric" });
+function formatDay(hass, day2) {
+  return formatDate(hass, day2, "day", { day: "numeric", month: "numeric" });
 }
-function formatFullDay(hass, day) {
-  return formatDate(hass, day, "full", { day: "numeric", month: "numeric", year: "numeric" });
+function formatFullDay(hass, day2) {
+  return formatDate(hass, day2, "full", { day: "numeric", month: "numeric", year: "numeric" });
 }
-function formatMonth(hass, day) {
-  const month = formatDate(hass, day, "month", { month: "short" }).replace(".", "");
-  return day.slice(5, 7) === "01" ? `${month} ${day.slice(2, 4)}` : month;
+function formatMonth(hass, day2) {
+  const month = formatDate(hass, day2, "month", { month: "short" }).replace(".", "");
+  return day2.slice(5, 7) === "01" ? `${month} ${day2.slice(2, 4)}` : month;
 }
 function todayIn(timeZone) {
   return once(
@@ -1414,23 +1423,23 @@ var EuriborCardEditor = class extends i4 {
         ></ha-form>`;
   }
   schema(hass) {
-    const text2 = (key) => this.text(key);
+    const text = (key) => this.text(key);
     const loans2 = (this.config.entity ? sources(hass, this.config.entity)?.loans : void 0) ?? [];
     return [
-      layoutField(LAYOUTS, text2),
+      layoutField(LAYOUTS, text),
       { name: "title", selector: { text: {} } },
       { name: "icon", selector: { icon: {} } },
       { name: "entity", required: true, selector: { entity: { include_entities: rateSensors(hass) } } },
-      dropdown("loan_mode", LOAN_MODES, text2),
+      dropdown("loan_mode", LOAN_MODES, text),
       ...this.loanMode === "chosen" ? [{ name: "loans", selector: { entity: { multiple: true, include_entities: loans2.map((loan) => loan.entity) } } }] : [],
-      ...this.loanMode === "none" ? [] : [dropdown("loans_on_chart", LOAN_MARKS, text2)],
-      dropdown("ecb", ECB_MODES, text2),
+      ...this.loanMode === "none" ? [] : [dropdown("loans_on_chart", LOAN_MARKS, text)],
+      dropdown("ecb", ECB_MODES, text),
       { name: "show_ranges", selector: { boolean: {} } },
       {
         name: "range",
         required: true,
         selector: {
-          select: { mode: "dropdown", options: RANGES.map(({ key }) => ({ value: key, label: text2(`ranges.${key}`) })) }
+          select: { mode: "dropdown", options: RANGES.map(({ key }) => ({ value: key, label: text(`ranges.${key}`) })) }
         }
       },
       { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
@@ -1703,14 +1712,14 @@ function measureLine(root, drawn) {
   const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX;
   const empty = (part) => !part || !part.textContent?.trim() && !part.childElementCount;
   const main = root.querySelector(".look-line-main");
-  const text2 = root.querySelector(".look-line-label");
+  const text = root.querySelector(".look-line-label");
   let label = true;
-  if (text2 && main) {
+  if (text && main) {
     if (drawn.label) {
       label = !cut(main);
     } else {
       const free = root.querySelector(".look-line-rest")?.clientWidth ?? 0;
-      label = !cut(main) && free >= text2.offsetWidth + LABEL_ROOM_PX;
+      label = !cut(main) && free >= text.offsetWidth + LABEL_ROOM_PX;
     }
   }
   const long = root.querySelector(".look-rest-long");
@@ -2649,7 +2658,7 @@ var EuriborCard = class extends i4 {
   header(found) {
     const title = this.heading(found);
     const days = this.staleDays(found);
-    const day = found.rate.attributes.latest_date;
+    const day2 = found.rate.attributes.latest_date;
     const rate = b2`${this.percent(Number(found.rate.state), 3)}`;
     return b2`<div class="look-header">
                 ${this.config?.icon ? b2`<div class="look-disc"><ha-icon .icon=${this.config.icon}></ha-icon></div>` : A}
@@ -2665,7 +2674,7 @@ var EuriborCard = class extends i4 {
                           </button>` : A}
             </div>
             <div class="look-sub ${days === void 0 ? "" : "warn"}">
-                ${days !== void 0 ? this.text("card.stale", { days: String(days) }) : typeof day === "string" ? this.text("card.rate_day", { date: formatDay(this.hass, day) }) : ""}
+                ${days !== void 0 ? this.text("card.stale", { days: String(days) }) : typeof day2 === "string" ? this.text("card.rate_day", { date: formatDay(this.hass, day2) }) : ""}
             </div>`;
   }
   // ---- The loans ----
@@ -2676,7 +2685,7 @@ var EuriborCard = class extends i4 {
     const one = loans2.length === 1;
     return b2`<div class="tiles" style="grid-template-columns: repeat(${loans2.length}, minmax(0, 1fr))">
             ${loans2.map((loan, index) => {
-      const locked = one && loan.locked !== void 0 ? ` \xB7 ${this.text("card.locked_line", { rate: this.number(loan.locked, 3), margin: this.number(loan.margin, 2) })}` : "";
+      const locked = one && loan.locked !== void 0 ? ` \xB7 ${this.text("card.locked_line", { rate: this.number(loan.locked, 3), margin: this.number(loan.margin, 2) })}${loan.roundingStep && loan.rate !== void 0 ? ` \u2248 ${this.number(loan.rate, 3)}` : ""}` : "";
       const pending = this.text(one ? "card.pending_long" : "card.pending");
       const reset = `${this.resetDay(loan)}${locked}`;
       const next = loan.pending ? b2`<span class="wait" title=${pending}>${pending}</span>` : b2`${one ? `${this.text("card.next")} ` : ""}${this.change(loan)}`;
@@ -2827,8 +2836,8 @@ var EuriborCard = class extends i4 {
     return {
       number: (value, digits, signed) => formatNumber(this.hass, value, digits, signed),
       percent: percentSign(this.hass),
-      day: (day) => formatDay(this.hass, day),
-      month: (day) => formatMonth(this.hass, day)
+      day: (day2) => formatDay(this.hass, day2),
+      month: (day2) => formatMonth(this.hass, day2)
     };
   }
   chartInput(found) {
@@ -2881,20 +2890,20 @@ var EuriborCard = class extends i4 {
         </div>`;
   }
   /** The rates of the day pointed at: the Euribor's, the ECB's, and each loan's with today's margin. */
-  tip(found, input, drawn, { day, value }) {
-    const x2 = drawn.x(Date.parse(`${day}T12:00:00Z`));
+  tip(found, input, drawn, { day: day2, value }) {
+    const x2 = drawn.x(Date.parse(`${day2}T12:00:00Z`));
     const place = x2 < input.width / 2 ? `left: ${(x2 + 12).toFixed(0)}px` : `right: ${(input.width - x2 + 12).toFixed(0)}px`;
-    const ecb2 = this.showsEcb(found) ? valueOn(this.statistics?.ecb ?? [], day) : void 0;
+    const ecb2 = this.showsEcb(found) ? valueOn(this.statistics?.ecb ?? [], day2) : void 0;
     const row = (color, name, rate) => b2`<span
                 ><span><i class="dot" style="background: ${color}"></i>${name}</span><span>${rate}</span></span
             >`;
     return b2`<div class="look-tip" style="${place}; top: 4px" aria-hidden="true">
-            <b>${formatFullDay(this.hass, day)}</b>
+            <b>${formatFullDay(this.hass, day2)}</b>
             ${row("var(--euribor-rate)", "Euribor", this.percent(value, 3))}
             ${ecb2 ? row("var(--euribor-ecb)", this.text("card.ecb_short"), this.percent(ecb2.value, 2)) : A}
             ${found.loans.map((loan, index) => {
-      const period = this.statistics?.periods[loan.entity]?.find(({ reset, until }) => reset <= day && day < until);
-      return period ? row(loanColor(index), loan.name, this.percent(period.locked.value + loan.margin, 3)) : A;
+      const period = this.statistics?.periods[loan.entity]?.find(({ reset, until }) => reset <= day2 && day2 < until);
+      return period ? row(loanColor(index), loan.name, this.percent(period.rate, 3)) : A;
     })}
         </div>`;
   }
@@ -2952,7 +2961,7 @@ var EuriborCard = class extends i4 {
     const ids = [found.history, ...found.ecbHistory ? [found.ecbHistory] : []];
     const key = [
       ...ids.map((id) => `${id}:${this.hass?.states[id]?.state}`),
-      ...found.loans.map((loan) => `${loan.entity}:${loan.reset}:${loan.pending}`)
+      ...found.loans.map((loan) => [loan.entity, loan.reset, loan.pending, loan.margin, loan.roundingStep, loan.rounding].join(":"))
     ].join("|");
     const now = Date.now();
     const read2 = this.statistics?.key === key ? this.statistics : void 0;

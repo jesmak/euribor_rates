@@ -128,6 +128,8 @@ export interface LockPeriod {
     reset: string;
     until: string;
     locked: Point;
+    /** The loan's own rate, with its present margin and rounded as its bank does. */
+    rate?: number;
 }
 
 /** The lock periods in the integration's answer to `euribor_rates/loan_periods`, leaving out anything malformed. */
@@ -139,7 +141,14 @@ export function periodsFrom(result: unknown): LockPeriod[] {
     const day = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
     return periods.flatMap((period: Record<string, unknown>) =>
         day(period.reset) && day(period.until) && day(period.rate_date) && typeof period.rate === "number"
-            ? [{ reset: period.reset, until: period.until, locked: { day: period.rate_date, value: period.rate } }]
+            ? [
+                  {
+                      reset: period.reset,
+                      until: period.until,
+                      locked: { day: period.rate_date, value: period.rate },
+                      rate: typeof period.loan_rate === "number" ? period.loan_rate : undefined,
+                  },
+              ]
             : [],
     );
 }

@@ -336,7 +336,7 @@ export class EuriborCard extends LitElement {
             ${loans.map((loan, index) => {
                 const locked =
                     one && loan.locked !== undefined
-                        ? ` · ${this.text("card.locked_line", { rate: this.number(loan.locked, 3), margin: this.number(loan.margin, 2) })}`
+                        ? ` · ${this.text("card.locked_line", { rate: this.number(loan.locked, 3), margin: this.number(loan.margin, 2) })}${loan.roundingStep && loan.rate !== undefined ? ` ≈ ${this.number(loan.rate, 3)}` : ""}`
                         : "";
                 const pending = this.text(one ? "card.pending_long" : "card.pending");
                 const reset = `${this.resetDay(loan)}${locked}`;
@@ -582,7 +582,7 @@ export class EuriborCard extends LitElement {
             ${ecb ? row("var(--euribor-ecb)", this.text("card.ecb_short"), this.percent(ecb.value, 2)) : nothing}
             ${found.loans.map((loan, index) => {
                 const period = this.statistics?.periods[loan.entity]?.find(({ reset, until }) => reset <= day && day < until);
-                return period ? row(loanColor(index), loan.name, this.percent(period.locked.value + loan.margin, 3)) : nothing;
+                return period ? row(loanColor(index), loan.name, this.percent(period.rate, 3)) : nothing;
             })}
         </div>`;
     }
@@ -718,11 +718,11 @@ export class EuriborCard extends LitElement {
             return;
         }
         const ids = [found.history, ...(found.ecbHistory ? [found.ecbHistory] : [])];
-        // A history sensor's state is the day of its newest rate, so a new day reads the statistics again, and a loan's
-        // periods change with the reset that locks its rate.
+        // A history sensor's state is the day of its newest rate, so a new day reads the statistics again. A loan's
+        // periods change with the reset that locks its rate, and their rates with its margin and rounding.
         const key = [
             ...ids.map((id) => `${id}:${this.hass?.states[id]?.state}`),
-            ...found.loans.map((loan) => `${loan.entity}:${loan.reset}:${loan.pending}`),
+            ...found.loans.map((loan) => [loan.entity, loan.reset, loan.pending, loan.margin, loan.roundingStep, loan.rounding].join(":")),
         ].join("|");
         const now = Date.now();
         const read = this.statistics?.key === key ? this.statistics : undefined;

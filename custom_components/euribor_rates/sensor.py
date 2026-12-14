@@ -24,6 +24,8 @@ from .const import (
     ATTR_PENDING,
     ATTR_RATE_DATE,
     ATTR_RESET_DATE,
+    ATTR_ROUNDING,
+    ATTR_ROUNDING_STEP,
     ATTR_START_DATE,
     ATTRIBUTION,
     DOMAIN,
@@ -244,8 +246,7 @@ class LoanPercentSensor(LoanSensor):
     _attr_suggested_display_precision = 3
 
     def with_margin(self, rate: Rate | None) -> float | None:
-        # Rounded, so a sum like 2.746 + 0.5 doesn't come out as 3.2460000000000004.
-        return round(rate.rate + self.coordinator.margin, 6) if rate else None
+        return self.coordinator.interest_rate(rate) if rate else None
 
     def lock(self) -> dict[str, Any]:
         """Which reset the rate is locked by, and whether a newer reset's rate is still to come."""
@@ -257,7 +258,7 @@ class LoanPercentSensor(LoanSensor):
 
 
 class LoanRateSensor(LoanPercentSensor):
-    """The loan's interest rate: the locked Euribor and the margin. It is the loan device's main sensor."""
+    """The loan's interest rate: the locked Euribor and the margin, rounded as the bank does. It is the loan device's main sensor."""
 
     key = "rate"
     _attr_name = None
@@ -275,6 +276,8 @@ class LoanRateSensor(LoanPercentSensor):
             ATTR_MATURITY: self.coordinator.maturity,
             ATTR_START_DATE: self.coordinator.start.isoformat(),
             ATTR_LOCK_DAYS: self.coordinator.lock_days,
+            ATTR_ROUNDING_STEP: self.coordinator.rounding_step,
+            ATTR_ROUNDING: self.coordinator.rounding,
             **self.lock(),
         }
 
@@ -326,7 +329,8 @@ class LoanChangeSensor(LoanPercentSensor):
         data = self.coordinator.data
         if not data or not data.reference or not data.newest:
             return None
-        return round(data.newest.rate - data.reference.rate, 6)
+        # The bank may round both rates. The difference is rounded only to clear a float's tail, as in 0.30000000000000004.
+        return round(self.coordinator.interest_rate(data.newest) - self.coordinator.interest_rate(data.reference), 6)
 
 
 class LoanNextResetSensor(LoanSensor):

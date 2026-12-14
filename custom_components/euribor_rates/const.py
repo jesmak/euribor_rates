@@ -41,6 +41,9 @@ CONF_START_DATE: Final = "start_date"
 # How many working days before the reset day the rate is locked. Loans added before it lock the reset day's.
 CONF_LOCK_DAYS: Final = "lock_days"
 MAX_LOCK_DAYS: Final = 10
+# The step the bank rounds the loan's rate to, in percentage points, and which way. Loans added before them aren't rounded.
+CONF_ROUNDING_STEP: Final = "rounding_step"
+CONF_ROUNDING: Final = "rounding"
 
 # Every maturity being followed, every loan and the ECB's rate is a subentry of the one Euribor entry.
 SUBENTRY_MATURITY: Final = "maturity"
@@ -62,3 +65,5 @@ ATTR_RESET_DATE: Final = "reset_date"
 ATTR_EFFECTIVE_DATE: Final = "effective_date"
 ATTR_LOCK_DAYS: Final = "lock_days"
 ATTR_START_DATE: Final = "start_date"
+ATTR_ROUNDING_STEP: Final = "rounding_step"
+ATTR_ROUNDING: Final = "rounding"

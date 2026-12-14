@@ -17,6 +17,9 @@ export interface Loan {
     reset?: string;
     pending: boolean;
     locked?: number;
+    /** The step the bank rounds the sum of the locked Euribor and the margin to, 0 for none, and which way. */
+    roundingStep: number;
+    rounding?: string;
     rateToday?: number;
     change?: number;
     nextReset?: string;
@@ -94,12 +97,14 @@ function loans(hass: HomeAssistant, maturity: string, siblings: (id: string) => 
             rate: number(state.state),
             margin: Number(attributes.margin),
             maturity,
-            reset: text(attributes.reset_date),
+            reset: day(attributes.reset_date),
             pending: attributes.pending === true,
             locked: number(reference?.state),
+            roundingStep: Number(attributes.rounding_step ?? 0),
+            rounding: typeof attributes.rounding === "string" ? attributes.rounding : undefined,
             rateToday: number(own.rate_today ? hass.states[own.rate_today]?.state : undefined),
             change: number(own.change ? hass.states[own.change]?.state : undefined),
-            nextReset: text(own.next_reset ? hass.states[own.next_reset]?.state : undefined),
+            nextReset: day(own.next_reset ? hass.states[own.next_reset]?.state : undefined),
         });
     }
     return result.sort((a, b) => a.name.localeCompare(b.name));
@@ -122,6 +127,6 @@ function number(value: string | undefined): number | undefined {
     return Number.isFinite(parsed) && value !== "" ? parsed : undefined;
 }
 
-function text(value: unknown): string | undefined {
+function day(value: unknown): string | undefined {
     return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
 }
