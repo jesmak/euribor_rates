@@ -5,8 +5,8 @@ ECB's deposit facility rate and a dashboard card.
 
 [![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
 
-<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/dashboard-light.png#gh-light-mode-only" width="1000" alt="Two Euribor cards side by side. The 12 month card has a tile for a home loan and a summer cottage loan with their rates and next resets over a year's chart, where each loan's locked Euribor is a coloured line and the ECB's rate a dashed step line. The 3 month card has the newest rate large, its change over a month and a year, and its chart">
-<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/dashboard-dark.png#gh-dark-mode-only" width="1000" alt="Two Euribor cards side by side. The 12 month card has a tile for a home loan and a summer cottage loan with their rates and next resets over a year's chart, where each loan's locked Euribor is a coloured line and the ECB's rate a dashed step line. The 3 month card has the newest rate large, its change over a month and a year, and its chart">
+<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/dashboard-light.png#gh-light-mode-only" width="1000" alt="Two Euribor cards side by side. The 12 month card has a tile for a home loan and a summer cottage loan with their rates and next resets over a year's chart, where each loan's locked Euribor is a coloured line and the ECB's rate a dashed step line. The 3 month card has no loans, only its newest rate, the range buttons and its chart">
+<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/dashboard-dark.png#gh-dark-mode-only" width="1000" alt="Two Euribor cards side by side. The 12 month card has a tile for a home loan and a summer cottage loan with their rates and next resets over a year's chart, where each loan's locked Euribor is a coloured line and the ECB's rate a dashed step line. The 3 month card has no loans, only its newest rate, the range buttons and its chart">
 
 The rates and loans in the pictures are made up.
 
@@ -169,8 +169,8 @@ night.
 ## Euribor card
 
 <p>
-<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-table-light.png#gh-light-mode-only" width="400" alt="The Euribor card for 6 months with three loans. The newest rate large with its change over a month and a year, a year's chart with each loan's locked Euribor as a coloured line and the ECB's rate as a dashed step line, and a table of the loans with their rates now, at the next reset and the change">
-<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-table-dark.png#gh-dark-mode-only" width="400" alt="The Euribor card for 6 months with three loans. The newest rate large with its change over a month and a year, a year's chart with each loan's locked Euribor as a coloured line and the ECB's rate as a dashed step line, and a table of the loans with their rates now, at the next reset and the change">
+<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-loans-light.png#gh-light-mode-only" width="400" alt="The Euribor card for 6 months with three loans. The newest rate, a year's chart with each loan's locked Euribor as a coloured line and the ECB's rate as a dashed step line, and a row for each loan with its rate, its next reset and how much the newest Euribor would change it">
+<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-loans-dark.png#gh-dark-mode-only" width="400" alt="The Euribor card for 6 months with three loans. The newest rate, a year's chart with each loan's locked Euribor as a coloured line and the ECB's rate as a dashed step line, and a row for each loan with its rate, its next reset and how much the newest Euribor would change it">
 <img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-pending-light.png#gh-light-mode-only" width="400" alt="The Euribor card for 1 month with a student loan waiting for its reset day's rate. Each monthly reset is a circle on the chart where it locked the rate, and the ECB's rate changes are marked on the axis">
 <img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-pending-dark.png#gh-dark-mode-only" width="400" alt="The Euribor card for 1 month with a student loan waiting for its reset day's rate. Each monthly reset is a circle on the chart where it locked the rate, and the ECB's rate changes are marked on the axis">
 </p>
@@ -184,40 +184,58 @@ sensor.
 The card has a visual editor. Add **Euribor** from the card picker and choose the maturity. The options can also be
 written by hand.
 
-| Name             | Type    | Description                                                                                                                                                                                                   | Default  |
-| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `type`           | string  | `custom:euribor-card`                                                                                                                                                                                         | required |
-| `entity`         | string  | A maturity's rate sensor, such as `sensor.euribor_12_months`                                                                                                                                                  | required |
-| `loans`          | list    | The loans shown, as their rate sensors in the order they show. Left out, every loan that follows the maturity shows, by name. An empty list `[]` shows none. A loan that follows another maturity is left out | all      |
-| `loans_on_chart` | string  | The Euribor each of the loans' resets locked. `lines` draws it as a line to the next reset, `markers` as a circle on the day it was locked, `none` leaves it out                                              | `lines`  |
-| `ecb`            | string  | The ECB's rate, once it is added to the integration. `steps` draws it as a step line, `markers` marks its changes on the axis, `none` leaves it out                                                           | `steps`  |
-| `show_ranges`    | boolean | Whether the range buttons show                                                                                                                                                                                | `true`   |
-| `range`          | string  | The range shown first, or always when the range buttons are hidden, as `1m`, `1y`, `2y`, `3y`, `5y` or `all`. When the history doesn't reach that far, the whole history shows                                | `1y`     |
+| Name                | Type    | Description                                                                                                                                                                                                   | Default     |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `type`              | string  | `custom:euribor-card`                                                                                                                                                                                         | required    |
+| `entity`            | string  | A maturity's rate sensor, such as `sensor.euribor_12_months`                                                                                                                                                  | required    |
+| `layout`            | string  | `full`, or `line` for [one row](#the-line)                                                                                                                                                                    | `full`      |
+| `title`             | string  | The card's title. Left out, it is the name of the maturity. A space hides it                                                                                                                                  |             |
+| `icon`              | string  | An icon before the title, such as `mdi:percent-outline`                                                                                                                                                       |             |
+| `loans`             | list    | The loans shown, as their rate sensors in the order they show. Left out, every loan that follows the maturity shows, by name. An empty list `[]` shows none. A loan that follows another maturity is left out | all         |
+| `loans_on_chart`    | string  | The Euribor each of the loans' resets locked. `lines` draws it as a line to the next reset, `markers` as a circle on the day it was locked, `none` leaves it out                                              | `lines`     |
+| `ecb`               | string  | The ECB's rate, once it is added to the integration. `steps` draws it as a step line, `markers` marks its changes on the axis, `none` leaves it out                                                           | `steps`     |
+| `show_ranges`       | boolean | Whether the range buttons show, with the change over the range                                                                                                                                                | `true`      |
+| `range`             | string  | The range shown first, or always when the range buttons are hidden, as `1m`, `1y`, `2y`, `3y`, `5y` or `all`. When the history doesn't reach that far, the whole history shows                                | `1y`        |
+| `chart_rows`        | number  | The height of the chart in a sections view's rows, from 2 to 8                                                                                                                                                | `3`         |
+| `tap_action`        | action  | What a tap on the rate or a loan does, as a [Home Assistant action](https://www.home-assistant.io/dashboards/actions/). By default it opens the sensor                                                        | `more-info` |
+| `hold_action`       | action  | The same for a hold                                                                                                                                                                                           |             |
+| `double_tap_action` | action  | The same for a double tap                                                                                                                                                                                     |             |
 
 ### What it shows
 
-The card changes its layout by the number of loans it shows.
-
-- **No loans:** the newest rate large, its change over a month and a year, and the chart.
-- **One or two loans:** a tile for each loan, with its rate, how much it would change at the newest Euribor and its
-  next reset, then the rate on one line and the chart.
-- **Three or more:** the newest rate and its changes, the chart, then a table of the loans with their rates now and at
-  the next reset.
+The newest rate and the day it is for are at the top. One or two loans are tiles above the chart, and three or more are
+rows under it. Each shows the loan's rate, how much it would change at the newest Euribor and to what, and the day of its
+next reset. Tapping the rate or a loan opens its sensor, unless the actions say otherwise.
 
 Each loan has a colour, the same in its tile or row and on the chart. The Euribor each of its resets locked is drawn
 from the loan's start date on, worked out by the integration from Banco de España's whole history, so it reaches back
-further than the maturity's own line when that line's history is shorter. Where loans show, a rise is red and a fall green,
+further than the maturity's own line when that line's history is shorter. A loan's rise is red and its fall green,
 as a borrower sees them. A loan whose reset day's rate isn't out yet says so in place of its change.
 
 The chart shows a month, one, two, three or five years, or the whole history. Only the ranges the history reaches show
-as choices. Pointing at the chart shows the day's rate and the ECB's rate that day. When the newest rate was published
-more than four and a half days ago, the card dims it and says how long ago that was.
+as choices. The rate's change over the range shown is beside them, when the card is wide enough for it. Pointing at the
+chart, tapping it or moving along it with the arrow keys shows a day's rate, the ECB's rate that day and each loan's rate
+with its present margin. When the newest rate was published more than 150 hours ago, the card dims it and says
+how long ago that was.
+
+### The line
+
+With `layout: line` the card is one row, with the rate and its change over the maturity's own length. For the 12 month
+Euribor that is the change in the last 12 months. Clicking the row opens the whole card over the dashboard, loans and
+chart included. The title and the icon are the row's own, and the other options apply to the card it opens.
+
+<p>
+<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-line-light.png#gh-light-mode-only" width="400" alt="One row with the name Euribor 12 months, its change over 12 months and its newest rate">
+<img src="https://raw.githubusercontent.com/jesmak/euribor_rates/main/docs/images/card-line-dark.png#gh-dark-mode-only" width="400" alt="One row with the name Euribor 12 months, its change over 12 months and its newest rate">
+</p>
 
 ### Sizes
 
-The card has a fixed height, and its chart takes the room the rest leaves. In a sections view it is 12 columns wide and
-7 rows tall by default, and can be made shorter or taller in the layout tab. It needs at least 4 rows without loans, 6
-with up to three, and a row more for every two loans after that. Elsewhere it is 440 pixels tall.
+The card's height follows from its options and the number of loans it shows, never from its width, and is always whole
+rows of a sections view. It is 6 rows without loans, 7 with one or two, 8 with three or four and 9 with five.
+`chart_rows` changes the chart's part of 3. With `show_ranges: false` the card is a row lower, or the chart takes the
+buttons' room when that isn't enough for a whole row. The line is one row. In a sections view the card is the section's
+full width.
 
 The colours come from the theme. The loans' colours can be changed with `--euribor-card-loan-1` to
 `--euribor-card-loan-5`, the rate's with `--euribor-card-rate` and the ECB's with `--euribor-card-ecb`.
@@ -232,6 +250,23 @@ entity: sensor.euribor_12_months
 loans_on_chart: markers
 ecb: none
 ```
+
+The rate on one row, which opens the whole card:
+
+```yaml
+type: custom:euribor-card
+entity: sensor.euribor_12_months
+layout: line
+```
+
+## Upgrading from 2.3
+
+The sensors, their history and the integration's settings carry over, and so do the card's options. Only the card's look
+changed.
+
+- **The card's height follows from its options and its loans**, as [Sizes](#sizes) says. Rows set for the card in the
+  layout tab no longer change it. For a taller or a lower chart, set `chart_rows`.
+- **The changes over a month and a year** are replaced by the change over the range shown.
 
 ## Upgrading from 2.0
 

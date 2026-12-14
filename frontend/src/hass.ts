@@ -3,7 +3,6 @@
 export interface HassEntity {
     entity_id: string;
     state: string;
-    last_changed: string;
     attributes: Record<string, unknown>;
 }
 
@@ -26,11 +25,18 @@ export interface HomeAssistant {
     callWS?<T>(message: Record<string, unknown>): Promise<T>;
     formatEntityName?(state: HassEntity, parts: NamePart[]): string;
     language?: string;
-    locale?: { language?: string };
+    /** The user's profile settings: `number_format` is "language", "system", "comma_decimal", "decimal_comma", "space_comma", "quote_decimal" or "none". */
+    locale?: { language?: string; number_format?: string };
     config?: { time_zone?: string };
 }
 
 export interface LovelaceCardConfig {
     type: string;
+    [key: string]: unknown;
+}
+
+/** A tap, hold or double tap action, which Home Assistant's own handler reads. */
+export interface ActionConfig {
+    action: string;
     [key: string]: unknown;
 }
