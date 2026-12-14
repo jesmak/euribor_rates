@@ -118,6 +118,66 @@ describe("the loans", () => {
     });
 });
 
+describe("a rounded loan", () => {
+    const rounded = () => {
+        const state = hass(1);
+        const loan = state.states["sensor.loan_1"]!;
+        loan.state = "4";
+        loan.attributes = { ...loan.attributes, rounding_step: 0.125 };
+        state.states["sensor.loan_1_reference_rate"] = { entity_id: "sensor.loan_1_reference_rate", state: "3.561", attributes: {} };
+        state.entities!["sensor.loan_1_reference_rate"] = {
+            entity_id: "sensor.loan_1_reference_rate",
+            device_id: "sensor.loan_1",
+            platform: "euribor_rates",
+            translation_key: "reference_rate",
+        };
+        return state;
+    };
+
+    it("says that the sum of its Euribor and margin is rounded", async () => {
+        expect(texts(await card({}, rounded()), ".tile .cut").at(-1)).toContain("Euribor 3.561 + 0.50 ≈ 4.000");
+        const plain = rounded();
+        plain.states["sensor.loan_1"]!.attributes = { ...plain.states["sensor.loan_1"]!.attributes, rounding_step: 0 };
+        expect(texts(await card({}, plain), ".tile .cut").at(-1)).not.toContain("≈");
+    });
+
+    it("without a rate has nothing after the sum", async () => {
+        const state = rounded();
+        state.states["sensor.loan_1"]!.state = "unknown";
+        expect(texts(await card({}, state), ".tile .cut").at(-1)).toMatch(/Euribor 3\.561 \+ 0\.50$/);
+    });
+
+    it("has its periods read again when its margin or rounding changes, though its rate doesn't", async () => {
+        const state = rounded();
+        const element = await card({}, state);
+        const asked = () => vi.mocked(state.callWS!).mock.calls.filter(([message]) => message.type === "euribor_rates/loan_periods").length;
+        expect(asked()).toBe(1);
+        const loan = state.states["sensor.loan_1"]!;
+        let attributes = loan.attributes;
+        for (const [index, change] of [{ margin: 0.45 }, { rounding_step: 0.25 }, { rounding: "down" }].entries()) {
+            attributes = { ...attributes, ...change };
+            element.hass = { ...state, states: { ...state.states, "sensor.loan_1": { ...loan, attributes } } };
+            await settle(element);
+            expect(asked()).toBe(index + 2);
+        }
+    });
+
+    it("has the rate it was rounded to in the tooltip, not the sum", async () => {
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(460);
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(190);
+        const state = rounded();
+        const statistics = state.callWS!;
+        state.callWS = (async (message: Record<string, unknown>) =>
+            message.type === "euribor_rates/loan_periods"
+                ? { periods: [{ reset: "2026-08-27", until: "2027-08-27", rate_date: "2026-08-27", rate: 3.561, loan_rate: 4 }] }
+                : statistics(message)) as unknown as HomeAssistant["callWS"];
+        const element = await card({ range: "all" }, state);
+        element.renderRoot.querySelector(".plot")?.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+        await element.updateComplete;
+        expect(texts(element, ".look-tip > span").at(-1)).toBe("Loan 14.000%");
+    });
+});
+
 describe("the header", () => {
     it("has the maturity as its title unless another is set, and a space for none", async () => {
         expect(texts(await card(), ".look-title")).toEqual(["Euribor 12 months"]);

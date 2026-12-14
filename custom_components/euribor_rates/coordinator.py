@@ -18,6 +18,8 @@ from .const import (
     CONF_LOCK_DAYS,
     CONF_MARGIN,
     CONF_MATURITY,
+    CONF_ROUNDING,
+    CONF_ROUNDING_STEP,
     CONF_START_DATE,
     DEFAULT_DAYS,
     DOMAIN,
@@ -27,7 +29,7 @@ from .const import (
 )
 from .ecb import DepositRates, EcbClient
 from .exceptions import EuriborError
-from .loans import MONTHS_BY_MATURITY, LoanRates, LockPeriod, loan_periods, loan_rates
+from .loans import MONTHS_BY_MATURITY, ROUNDINGS, LoanRates, LockPeriod, interest_rate, loan_periods, loan_rates
 from .rates import Rate, latest
 from .statistics import store
 
@@ -157,6 +159,8 @@ class LoanCoordinator(DataUpdateCoordinator[LoanRates]):
         self.margin = float(subentry.data[CONF_MARGIN])
         self.start = date.fromisoformat(subentry.data[CONF_START_DATE])
         self.lock_days = int(subentry.data.get(CONF_LOCK_DAYS, 0))
+        self.rounding_step = float(subentry.data.get(CONF_ROUNDING_STEP, 0))
+        self.rounding: str = subentry.data.get(CONF_ROUNDING, ROUNDINGS[0])
         self._client = client
         # The maturity's rates from the latest read, for the lock periods a card asks for.
         self.rates: list[Rate] = []
@@ -169,6 +173,10 @@ class LoanCoordinator(DataUpdateCoordinator[LoanRates]):
 
         self.rates = file.rates[SERIES_BY_MATURITY[self.maturity]]
         return loan_rates(self.rates, self.start, MONTHS_BY_MATURITY[self.maturity], dt_util.now().date(), self.lock_days)
+
+    def interest_rate(self, euribor: Rate) -> float:
+        """The loan's rate when it is locked to a Euribor."""
+        return interest_rate(euribor.rate, self.margin, self.rounding_step, self.rounding)
 
     async def async_periods(self) -> list[LockPeriod]:
         """Every lock period since the loan's start, worked out in the executor as a loan can be decades long."""

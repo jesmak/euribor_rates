@@ -32,6 +32,8 @@ from .const import (
     CONF_MARGIN,
     CONF_MATURITY,
     CONF_NAME,
+    CONF_ROUNDING,
+    CONF_ROUNDING_STEP,
     CONF_START_DATE,
     DEFAULT_DAYS,
     DOMAIN,
@@ -45,7 +47,7 @@ from .const import (
     SUBENTRY_MATURITY,
     TITLE,
 )
-from .loans import MONTHS_BY_MATURITY
+from .loans import MONTHS_BY_MATURITY, ROUNDINGS
 from .migration import VERSION
 
 DAYS_SELECTOR = NumberSelector(NumberSelectorConfig(min=MIN_DAYS, max=MAX_DAYS, step=1, mode=NumberSelectorMode.BOX))
@@ -166,6 +168,12 @@ LOAN_SCHEMA = vol.Schema(
         vol.Required(CONF_LOCK_DAYS, default=0): NumberSelector(
             NumberSelectorConfig(min=0, max=MAX_LOCK_DAYS, step=1, mode=NumberSelectorMode.BOX)
         ),
+        vol.Required(CONF_ROUNDING_STEP, default=0): NumberSelector(
+            NumberSelectorConfig(min=0, max=1, step="any", mode=NumberSelectorMode.BOX, unit_of_measurement="%")
+        ),
+        vol.Required(CONF_ROUNDING, default=ROUNDINGS[0]): SelectSelector(
+            SelectSelectorConfig(options=ROUNDINGS, mode=SelectSelectorMode.DROPDOWN, sort=False, translation_key=CONF_ROUNDING)
+        ),
     }
 )
 
@@ -187,6 +195,8 @@ def loan_data(user_input: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         CONF_MARGIN: float(user_input[CONF_MARGIN]),
         CONF_START_DATE: user_input[CONF_START_DATE],
         CONF_LOCK_DAYS: int(user_input[CONF_LOCK_DAYS]),
+        CONF_ROUNDING_STEP: float(user_input[CONF_ROUNDING_STEP]),
+        CONF_ROUNDING: user_input[CONF_ROUNDING],
     }
 
 

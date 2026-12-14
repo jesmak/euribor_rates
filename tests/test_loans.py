@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from types import MappingProxyType
 
@@ -17,10 +18,12 @@ from custom_components.euribor_rates.const import (
     CONF_MARGIN,
     CONF_MATURITY,
     CONF_NAME,
+    CONF_ROUNDING,
+    CONF_ROUNDING_STEP,
     CONF_START_DATE,
     SUBENTRY_LOAN,
 )
-from custom_components.euribor_rates.loans import LockPeriod, add_months, loan_periods, loan_rates, locked, resets_around
+from custom_components.euribor_rates.loans import LockPeriod, add_months, interest_rate, loan_periods, loan_rates, locked, resets_around
 from custom_components.euribor_rates.rates import Rate
 
 from .conftest import NEWEST_DATE, euribor_entry
@@ -158,10 +161,32 @@ def test_the_lock_periods_run_from_the_start_with_the_rate_each_reset_locked() -
     assert waiting[-1].reset == date(2026, 11, 18), "the reset whose rate isn't out yet has no period"
 
 
-def loan(start_date: str = "2025-09-14") -> ConfigSubentry:
+@pytest.mark.parametrize(
+    ("euribor", "margin", "step", "rounding", "expected"),
+    [
+        (3.561, 0.5, 0, "nearest", 4.061),
+        (3.561, 0.5, 0.125, "nearest", 4.0),
+        (3.561, 0.5, 0.125, "up", 4.125),
+        (3.561, 0.5, 0.125, "down", 4.0),
+        (3.5625, 0.5, 0.125, "nearest", 4.125),  # an exact half
+        (3.5, 0.5, 0.125, "up", 4.0),  # on a step already
+        (2.2, 0.1, 0.1, "up", 2.3),  # as floats the sum is 2.3000000000000003
+        (2.0, 0.3, 0.1, "down", 2.3),  # as floats 2.3 / 0.1 is 22.999999999999996
+        (-0.5, 0.45, 0.125, "nearest", 0.0),
+        (-0.6875, 0.5, 0.125, "nearest", -0.125),  # an exact half below zero, up to the one closer to it
+        (-0.5, 0.45, 0.125, "down", -0.125),
+    ],
+)
+def test_a_bank_rounds_the_sum_of_euribor_and_the_margin(
+    euribor: float, margin: float, step: float, rounding: str, expected: float
+) -> None:
+    assert interest_rate(euribor, margin, step, rounding) == expected
+
+
+def loan(start_date: str = "2025-09-14", **more: float | str) -> ConfigSubentry:
     """A 12 month home loan with a margin of 0.5."""
     return ConfigSubentry(
-        data=MappingProxyType({CONF_MATURITY: "12 months", CONF_MARGIN: 0.5, CONF_START_DATE: start_date}),
+        data=MappingProxyType({CONF_MATURITY: "12 months", CONF_MARGIN: 0.5, CONF_START_DATE: start_date, **more}),
         subentry_type=SUBENTRY_LOAN,
         title="Home loan",
         unique_id=None,
@@ -206,6 +231,32 @@ async def test_a_loan_s_sensors(
     assert "Home loan" in {device.name for device in devices}, "the loan's device isn't taken for a leftover"
 
 
+async def test_a_rounded_loan_s_rates_change_and_lock_periods(
+    recorder_mock,
+    hass: HomeAssistant,
+    euribor: AiohttpClientMocker,
+    hass_ws_client,
+) -> None:
+    entry = euribor_entry(hass)
+    hass.config_entries.async_add_subentry(entry, loan(**{CONF_ROUNDING_STEP: 0.002, CONF_ROUNDING: "up"}))
+    hass.config_entries.async_add_subentry(entry, replace(loan(**{CONF_ROUNDING_STEP: 0.005, CONF_ROUNDING: "down"}), title="Car loan"))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    rate = hass.states.get("sensor.home_loan")
+    assert (rate.attributes["rounding_step"], rate.attributes["rounding"]) == (0.002, "up")
+    # 3.822 and 3.826 are on a step of 0.002 already, but between the steps of 0.005.
+    assert [hass.states.get(f"sensor.{name}").state for name in ("home_loan", "home_loan_rate_at_the_newest_euribor")] == ["3.822", "3.826"]
+    assert [hass.states.get(f"sensor.{name}").state for name in ("car_loan", "car_loan_rate_at_the_newest_euribor")] == ["3.82", "3.825"]
+    assert hass.states.get("sensor.car_loan_change_at_the_newest_euribor").state == "0.005", "the rounded rates' difference, not 0.004"
+    assert hass.states.get("sensor.car_loan_reference_rate").state == "3.322", "the Euribor itself isn't rounded"
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "euribor_rates/loan_periods", "entity_id": "sensor.car_loan"})
+    response = await client.receive_json()
+    assert [(period["rate"], period["loan_rate"]) for period in response["result"]["periods"]] == [(2.901, 3.4), (3.322, 3.82)]
+
+
 async def test_a_loan_reset_today_shows_the_previous_rate_as_pending(
     recorder_mock,
     hass: HomeAssistant,
@@ -240,8 +291,8 @@ async def test_a_card_asks_a_loan_s_lock_periods(
 
     assert response["success"]
     assert response["result"]["periods"] == [
-        {"reset": "2025-09-14", "until": "2026-09-14", "rate_date": "2025-01-15", "rate": 2.901},
-        {"reset": "2026-09-14", "until": "2027-09-14", "rate_date": "2026-09-14", "rate": 3.322},
+        {"reset": "2025-09-14", "until": "2026-09-14", "rate_date": "2025-01-15", "rate": 2.901, "loan_rate": 3.401},
+        {"reset": "2026-09-14", "until": "2027-09-14", "rate_date": "2026-09-14", "rate": 3.322, "loan_rate": 3.822},
     ], "from the start, the first reset locking the made-up file's last rate before it"
 
     await client.send_json_auto_id({"type": "euribor_rates/loan_periods", "entity_id": "sensor.euribor_12_months"})
@@ -274,7 +325,14 @@ async def test_adding_and_changing_a_loan(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     [subentry] = [subentry for subentry in entry.subentries.values() if subentry.subentry_type == SUBENTRY_LOAN]
     assert subentry.title == "Cabin loan"
-    assert subentry.data == {CONF_MATURITY: "3 months", CONF_MARGIN: 0.7, CONF_START_DATE: "2026-06-14", CONF_LOCK_DAYS: 0}
+    assert subentry.data == {
+        CONF_MATURITY: "3 months",
+        CONF_MARGIN: 0.7,
+        CONF_START_DATE: "2026-06-14",
+        CONF_LOCK_DAYS: 0,
+        CONF_ROUNDING_STEP: 0,
+        CONF_ROUNDING: "nearest",
+    }
     assert hass.states.get("sensor.cabin_loan").state == "3.413", "the 3 months' rate of 14 September and the margin"
     assert hass.states.get("sensor.cabin_loan_next_reset").state == "2026-12-14"
 

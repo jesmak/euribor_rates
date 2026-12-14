@@ -22,13 +22,19 @@ def async_register_commands(hass: HomeAssistant) -> None:
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/loan_periods", vol.Required("entity_id"): str})
 @websocket_api.async_response
 async def websocket_loan_periods(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Every reset since the loan's start whose rate is known, with the Euribor it locked, for any of a loan's sensors."""
+    """Every reset since the loan's start whose rate is known, with the Euribor it locked and the loan's rate by it."""
     coordinator = loan_coordinator(hass, msg["entity_id"])
     if coordinator is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, f"{msg['entity_id']} is not a loan's sensor")
         return
     periods = [
-        {"reset": period.reset.isoformat(), "until": period.until.isoformat(), "rate_date": period.rate.date, "rate": period.rate.rate}
+        {
+            "reset": period.reset.isoformat(),
+            "until": period.until.isoformat(),
+            "rate_date": period.rate.date,
+            "rate": period.rate.rate,
+            "loan_rate": coordinator.interest_rate(period.rate),
+        }
         for period in await coordinator.async_periods()
     ]
     connection.send_result(msg["id"], {"periods": periods})

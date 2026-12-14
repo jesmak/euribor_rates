@@ -9,11 +9,15 @@ from __future__ import annotations
 import calendar
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from .rates import Rate, latest
 
 # The maturities a loan can follow, with the months between its resets.
 MONTHS_BY_MATURITY = {"1 month": 1, "3 months": 3, "6 months": 6, "12 months": 12}
+
+# The ways a bank rounds a loan's rate to its step, the default first.
+ROUNDINGS = ["nearest", "up", "down"]
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,21 @@ class LockPeriod:
     reset: date
     until: date
     rate: Rate
+
+
+def interest_rate(euribor: float, margin: float, step: float = 0, rounding: str = ROUNDINGS[0]) -> float:
+    """Euribor and the margin, rounded to the bank's step when it has one. An exact half goes up to the nearest.
+
+    Counted in decimals, as a float sum a hair over a step would be rounded up a whole step.
+    """
+    total = Decimal(str(euribor)) + Decimal(str(margin))
+    if not step:
+        return float(total)
+    unit = Decimal(str(step))
+    steps = total / unit
+    if rounding == "nearest":
+        steps += Decimal("0.5")
+    return float(steps.to_integral_value(ROUND_CEILING if rounding == "up" else ROUND_FLOOR) * unit)
 
 
 def add_months(day: date, months: int) -> date:

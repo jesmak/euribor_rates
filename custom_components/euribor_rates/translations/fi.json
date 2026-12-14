@@ -68,14 +68,18 @@
             "maturity": "Viitekorko",
             "margin": "Marginaali",
             "start_date": "Lainan alkupäivä",
-            "lock_days": "Koron lukitus ennen tarkistuspäivää"
+            "lock_days": "Koron lukitus ennen tarkistuspäivää",
+            "rounding_step": "Koron pyöristyksen tarkkuus",
+            "rounding": "Koron pyöristyksen suunta"
           },
           "data_description": {
             "name": "Lainalle luodaan tämänniminen laite. Sen sensorit näyttävät lainan koron, euriborin johon se on sidottu, koron uusimmalla euriborilla ja seuraavan tarkistuspäivän.",
             "maturity": "Euribor, jota laina seuraa. 12 kuukauden lainan korko tarkistetaan kerran vuodessa, 3 kuukauden neljä kertaa vuodessa, jne.",
             "margin": "Pankin marginaali, joka lisätään euriboriin.",
             "start_date": "Päivä, jona laina nostettiin. Korko tarkistetaan sen mukaan, ja kaavio näyttää lainan korot siitä alkaen.",
-            "lock_days": "Montako pankkipäivää ennen tarkistuspäivää pankki lukitsee euriborin, lainan ehtojen mukaan. 0 käyttää tarkistuspäivän arvoa suoraan."
+            "lock_days": "Montako pankkipäivää ennen tarkistuspäivää pankki lukitsee euriborin, lainan ehtojen mukaan. 0 käyttää tarkistuspäivän arvoa suoraan.",
+            "rounding_step": "Jotkin pankit pyöristävät lainan koron, euriborin ja marginaalin summan, esimerkiksi 0,125:n tarkkuuteen. Arvolla 0 korkoa ei pyöristetä.",
+            "rounding": "Suunta, johon korko pyöristetään. Lähimpään pyöristettäessä tasan puolivälissä oleva korko pyöristetään ylöspäin."
           }
         },
         "reconfigure": {
@@ -86,14 +90,18 @@
             "maturity": "Viitekorko",
             "margin": "Marginaali",
             "start_date": "Lainan alkupäivä",
-            "lock_days": "Koron lukitus ennen tarkistuspäivää"
+            "lock_days": "Koron lukitus ennen tarkistuspäivää",
+            "rounding_step": "Koron pyöristyksen tarkkuus",
+            "rounding": "Koron pyöristyksen suunta"
           },
           "data_description": {
             "name": "Lainan laitteen nimi.",
             "maturity": "Euribor, jota laina seuraa. 12 kuukauden lainan korko tarkistetaan kerran vuodessa, 3 kuukauden neljä kertaa vuodessa, jne.",
             "margin": "Pankin marginaali, joka lisätään euriboriin.",
             "start_date": "Päivä, jona laina nostettiin. Korko tarkistetaan sen mukaan, ja kaavio näyttää lainan korot siitä alkaen.",
-            "lock_days": "Montako pankkipäivää ennen tarkistuspäivää pankki lukitsee euriborin, lainan ehtojen mukaan. 0 käyttää tarkistuspäivän arvoa suoraan."
+            "lock_days": "Montako pankkipäivää ennen tarkistuspäivää pankki lukitsee euriborin, lainan ehtojen mukaan. 0 käyttää tarkistuspäivän arvoa suoraan.",
+            "rounding_step": "Jotkin pankit pyöristävät lainan koron, euriborin ja marginaalin summan, esimerkiksi 0,125:n tarkkuuteen. Arvolla 0 korkoa ei pyöristetä.",
+            "rounding": "Suunta, johon korko pyöristetään. Lähimpään pyöristettäessä tasan puolivälissä oleva korko pyöristetään ylöspäin."
           }
         }
       },
@@ -178,6 +186,15 @@
     },
     "ecb_deposit_facility": {
       "name": "EKP:n talletuskorko"
+    }
+  },
+  "selector": {
+    "rounding": {
+      "options": {
+        "nearest": "Lähimpään",
+        "up": "Ylöspäin",
+        "down": "Alaspäin"
+      }
     }
   }
 }

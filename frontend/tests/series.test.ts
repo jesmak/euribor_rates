@@ -87,12 +87,14 @@ describe("lock periods", () => {
     it("are the integration's answer, with anything malformed left out", () => {
         const answer = {
             periods: [
-                { reset: "2025-10-05", until: "2026-10-05", rate_date: "2025-10-03", rate: 2.224 },
+                { reset: "2025-10-05", until: "2026-10-05", rate_date: "2025-10-03", rate: 2.224, loan_rate: 2.924 },
                 { reset: "2026-10-05", until: "2027-10-05", rate_date: "2026-10-05", rate: "3.186" },
                 { reset: "2026-10-05", until: "2027-10-05", rate_date: null, rate: 3.186 },
             ],
         };
-        expect(periodsFrom(answer)).toEqual([{ reset: "2025-10-05", until: "2026-10-05", locked: { day: "2025-10-03", value: 2.224 } }]);
+        expect(periodsFrom(answer)).toEqual([
+            { reset: "2025-10-05", until: "2026-10-05", locked: { day: "2025-10-03", value: 2.224 }, rate: 2.924 },
+        ]);
         expect(periodsFrom(undefined)).toEqual([]);
         expect(periodsFrom({ periods: "none" })).toEqual([]);
     });
