@@ -1,5 +1,5 @@
 // The rates as the card works with them: one point per day from the history sensors' statistics, what is worked out
-// from them (the ranges the history covers, the changes over a month and a year), and the loans' lock periods as the
+// from them (the ranges the history covers, the change since a day), and the loans' lock periods as the
 // integration gives them.
 
 /** One day's rate. `day` is the day the statistics row is for, as YYYY-MM-DD in Home Assistant's time zone. */
@@ -91,17 +91,36 @@ export function rangeStart(range: RangeKey, series: Point[], today: string): str
     return months ? addMonths(today, -months) : (series[0]?.day ?? today);
 }
 
-/** The newest rate less the one a month and a year earlier, a change left out when the history doesn't reach that far. */
-export function changes(series: Point[]): { month?: number; year?: number } {
-    const newest = series.at(-1);
-    if (!newest) {
-        return {};
+/** The day one maturity's length before another, such as twelve months for "12 months". */
+export function maturityBefore(maturity: string, day: string): string | undefined {
+    const [, count, unit] = /^(\d+) (week|month)s?$/.exec(maturity) ?? [];
+    if (!count) {
+        return undefined;
     }
-    const change = (months: number): number | undefined => {
-        const then = valueOn(series, addMonths(newest.day, -months));
-        return then ? newest.value - then.value : undefined;
-    };
-    return { month: change(1), year: change(12) };
+    return unit === "week" ? dayOf(moment(day) - Number(count) * 7 * DAY) : addMonths(day, -Number(count));
+}
+
+/** The newest rate less the one on a day or the last before it, or nothing when the history doesn't reach that far. */
+export function changeSince(series: Point[], day: string | undefined): number | undefined {
+    const newest = series.at(-1);
+    const then = day && valueOn(series, day);
+    return newest && then ? newest.value - then.value : undefined;
+}
+
+/** The newest rate less the first one a range shows, whose first days may be a weekend the history starts after. */
+export function changeOver(series: Point[], start: string): number | undefined {
+    return changeSince(series, start) ?? changeSince(series, series[0]?.day);
+}
+
+/** The point nearest a day in a sorted series. */
+export function nearest(series: Point[], day: string): Point | undefined {
+    const index = series.findIndex((point) => point.day >= day);
+    const after = series[index];
+    const before = index < 0 ? series.at(-1) : series[index - 1];
+    if (!before || !after) {
+        return before ?? after;
+    }
+    return moment(day) - moment(before.day) < moment(after.day) - moment(day) ? before : after;
 }
 
 /** A loan's lock period: from its reset to the next, at the Euribor the reset locked. */

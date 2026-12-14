@@ -32,11 +32,12 @@ describe("languages", () => {
     });
 
     it("fall back to English for a text a language lacks, and to the key for one nobody has", () => {
-        expect(translate("fi", "card.now")).toBe("nyt");
-        expect(translate("xx", "card.now")).toBe(translate("en", "card.now"));
-        expect(translate("fi-FI", "card.now")).toBe("nyt");
-        expect(translate("fi_FI", "card.now")).toBe("nyt");
-        expect(translate("xx-YY", "card.now")).toBe(translate("en", "card.now"));
+        expect(translate("fi", "card.close")).toBe("Sulje");
+        expect(translate("xx", "card.close")).toBe(translate("en", "card.close"));
+        expect(translate("fi-FI", "card.close")).toBe("Sulje");
+        expect(translate("fi_FI", "card.close")).toBe("Sulje");
+        expect(translate("xx-YY", "card.close")).toBe(translate("en", "card.close"));
         expect(translate("fi", "no.such.key")).toBe("no.such.key");
+        expect(translate("fi", "card.days", { days: "12" })).toBe("12 pv");
     });
 });

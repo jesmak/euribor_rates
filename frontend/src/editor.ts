@@ -1,84 +1,40 @@
-/** The card's visual editor: the maturity, the loans shown and how, the ECB's rate and the range. */
+/**
+ * The card's visual editor, in the order the card is read: the layout, the header, the maturity and its loans, the chart,
+ * and what a tap does. Home Assistant provides ha-form and the selectors.
+ */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
 import { rateSensors, sources } from "./data";
+import { Typing, dropdown, helperOf, interactionsSection, layoutField, typedOnly } from "./editor-parts";
+import { languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
-import { browserLanguage, translate } from "./localize/localize";
+import { translate } from "./localize/localize";
 import { RANGES } from "./series";
+import { CHART_ROWS, ECB_MODES, LAYOUTS, LOAN_MARKS } from "./types";
 import type { EuriborCardConfig } from "./types";
 
-type LoanMode = "all" | "chosen" | "none";
+type FormData = Record<string, unknown>;
 
-interface SchemaEntry {
-    name: string;
-}
+const LOAN_MODES = ["all", "chosen", "none"] as const;
+type LoanMode = (typeof LOAN_MODES)[number];
 
-const DEFAULTS: Record<string, unknown> = {
+const DEFAULTS: FormData = {
+    layout: "full",
     loans_on_chart: "lines",
     ecb: "steps",
     show_ranges: true,
     range: "1y",
+    chart_rows: CHART_ROWS.preferred,
 };
-
-function schema(hass: HomeAssistant, config: EuriborCardConfig, mode: LoanMode, text: (key: string) => string) {
-    const select = (options: [string, string][]) => ({
-        select: { mode: "dropdown", options: options.map(([value, label]) => ({ value, label: text(`editor.${label}`) })) },
-    });
-    return [
-        { name: "entity", required: true, selector: { entity: { include_entities: rateSensors(hass) } } },
-        {
-            name: "loan_mode",
-            selector: select([
-                ["all", "loans_all"],
-                ["chosen", "loans_chosen"],
-                ["none", "none"],
-            ]),
-        },
-        ...(mode === "chosen"
-            ? [
-                  {
-                      name: "loans",
-                      selector: {
-                          entity: {
-                              multiple: true,
-                              include_entities:
-                                  (config.entity ? sources(hass, config.entity)?.loans : undefined)?.map((loan) => loan.entity) ?? [],
-                          },
-                      },
-                  },
-              ]
-            : []),
-        {
-            name: "loans_on_chart",
-            selector: select([
-                ["markers", "markers"],
-                ["lines", "lines"],
-                ["none", "none"],
-            ]),
-        },
-        {
-            name: "ecb",
-            selector: select([
-                ["steps", "steps"],
-                ["markers", "axis_markers"],
-                ["none", "none"],
-            ]),
-        },
-        { name: "show_ranges", selector: { boolean: {} } },
-        {
-            name: "range",
-            selector: { select: { mode: "dropdown", options: RANGES.map(({ key }) => ({ value: key, label: text(`ranges.${key}`) })) } },
-        },
-    ];
-}
 
 export class EuriborCardEditor extends LitElement {
     @property({ attribute: false }) public hass?: HomeAssistant;
     @state() private config: EuriborCardConfig = { type: "custom:euribor-card", entity: "" };
     // Kept apart from the configuration, as chosen loans with none picked yet are an empty list just like no loans.
     @state() private loanMode: LoanMode = "all";
+    private readonly typing = new Typing(this, () => this.send());
 
     public setConfig(config: EuriborCardConfig): void {
         this.config = { ...config };
@@ -95,23 +51,49 @@ export class EuriborCardEditor extends LitElement {
         if (!this.hass) {
             return nothing;
         }
-        return html`
-            <ha-form
-                .hass=${this.hass}
-                .data=${{ ...DEFAULTS, ...this.config, loan_mode: this.loanMode }}
-                .schema=${schema(this.hass, this.config, this.loanMode, (key) => this.text(key))}
-                .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
-                @value-changed=${this.valueChanged}
-            ></ha-form>
-        `;
+        return html`<ha-form
+            .hass=${this.hass}
+            .data=${{ ...DEFAULTS, ...this.config, loan_mode: this.loanMode }}
+            .schema=${this.schema(this.hass)}
+            .computeLabel=${(entry: { name: string }) => this.text(`editor.${entry.name}`)}
+            .computeHelper=${(entry: { name: string }) => helperOf((key) => this.text(key), entry.name)}
+            @value-changed=${this.valueChanged}
+        ></ha-form>`;
     }
 
-    private valueChanged(event: CustomEvent<{ value: EuriborCardConfig & { loan_mode?: LoanMode } }>): void {
-        const { loan_mode: mode = "all", ...value } = event.detail.value;
+    private schema(hass: HomeAssistant): FormData[] {
+        const text = (key: string) => this.text(key);
+        const loans = (this.config.entity ? sources(hass, this.config.entity)?.loans : undefined) ?? [];
+        return [
+            layoutField(LAYOUTS, text),
+            { name: "title", selector: { text: {} } },
+            { name: "icon", selector: { icon: {} } },
+            { name: "entity", required: true, selector: { entity: { include_entities: rateSensors(hass) } } },
+            dropdown("loan_mode", LOAN_MODES, text),
+            ...(this.loanMode === "chosen"
+                ? [{ name: "loans", selector: { entity: { multiple: true, include_entities: loans.map((loan) => loan.entity) } } }]
+                : []),
+            ...(this.loanMode === "none" ? [] : [dropdown("loans_on_chart", LOAN_MARKS, text)]),
+            dropdown("ecb", ECB_MODES, text),
+            { name: "show_ranges", selector: { boolean: {} } },
+            {
+                name: "range",
+                required: true,
+                selector: {
+                    select: { mode: "dropdown", options: RANGES.map(({ key }) => ({ value: key, label: text(`ranges.${key}`) })) },
+                },
+            },
+            { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
+            interactionsSection(),
+        ];
+    }
+
+    private valueChanged(event: CustomEvent<{ value: FormData }>): void {
+        event.stopPropagation();
+        const { loan_mode: mode = "all", ...value } = event.detail.value as FormData & { loan_mode?: LoanMode };
         // The form's values with the configuration's keys in their order, so the YAML doesn't reshuffle at every change.
         const order = [...Object.keys(this.config).filter((key) => key in value), ...Object.keys(value)];
-        const config = Object.fromEntries(order.map((key) => [key, (value as Record<string, unknown>)[key]])) as EuriborCardConfig;
+        const config = Object.fromEntries(order.map((key) => [key, value[key]])) as EuriborCardConfig;
         this.loanMode = mode;
         if (mode === "all") {
             delete config.loans;
@@ -119,26 +101,22 @@ export class EuriborCardEditor extends LitElement {
             config.loans = [];
         }
         // The defaults are shown in the form but left out of the configuration.
-        for (const [key, value] of Object.entries(DEFAULTS)) {
-            if (config[key] === value || config[key] === undefined || config[key] === null) {
+        for (const [key, set] of Object.entries(config)) {
+            if (set === undefined || set === null || set === "" || set === DEFAULTS[key]) {
                 delete config[key];
             }
         }
-        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+        const waits = typedOnly(config, this.config, ["title", "chart_rows"]);
+        this.config = config;
+        this.typing.changed(waits);
+    }
+
+    private send(): void {
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this.config }, bubbles: true, composed: true }));
     }
 
     private text(key: string): string {
-        return translate(this.language(), key);
-    }
-
-    private helper(name: string): string | undefined {
-        const key = `editor.${name}_helper`;
-        const helper = translate(this.language(), key);
-        return helper === key ? undefined : helper;
-    }
-
-    private language(): string {
-        return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
+        return translate(languageOf(this.hass), key);
     }
 }
 

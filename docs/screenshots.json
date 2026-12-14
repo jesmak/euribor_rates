@@ -17823,7 +17823,7 @@
             }
         },
         {
-            "name": "card-table",
+            "name": "card-loans",
             "width": 450,
             "card": {
                 "type": "custom:euribor-card",
@@ -17838,6 +17838,15 @@
                 "entity": "sensor.euribor_1_month",
                 "loans_on_chart": "markers",
                 "ecb": "markers"
+            }
+        },
+        {
+            "name": "card-line",
+            "width": 450,
+            "card": {
+                "type": "custom:euribor-card",
+                "entity": "sensor.euribor_12_months",
+                "layout": "line"
             }
         }
     ]

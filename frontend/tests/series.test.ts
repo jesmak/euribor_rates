@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addMonths, availableRanges, changes, periodsFrom, points, steps } from "../src/series";
+import { addMonths, availableRanges, changeOver, changeSince, maturityBefore, nearest, periodsFrom, points, steps } from "../src/series";
 import type { Point } from "../src/series";
 
 describe("days", () => {
@@ -41,27 +41,45 @@ describe("ranges", () => {
 });
 
 describe("changes", () => {
-    it("are the newest rate less the one a month and a year earlier", () => {
-        const series: Point[] = [
-            { day: "2025-11-19", value: 2.229 },
-            { day: "2026-10-16", value: 3.215 },
-            { day: "2026-10-19", value: 3.233 },
-            { day: "2026-11-19", value: 3.343 },
-        ];
-        const { month, year } = changes(series);
-        expect(month).toBeCloseTo(0.11, 6);
-        expect(year).toBeCloseTo(1.114, 6);
+    const series: Point[] = [
+        { day: "2025-11-19", value: 2.229 },
+        { day: "2026-10-16", value: 3.215 },
+        { day: "2026-10-19", value: 3.233 },
+        { day: "2026-11-19", value: 3.343 },
+    ];
+
+    it("are from the day asked for, or the last one with a rate before it", () => {
+        expect(changeSince(series, "2026-10-18")).toBeCloseTo(0.128, 6);
+        expect(changeSince(series, "2025-11-19")).toBeCloseTo(1.114, 6);
     });
 
-    it("leave out a change the history doesn't reach", () => {
-        expect(
-            changes(
-                [
-                    { day: "2026-11-19", value: 3.343 },
-                    { day: "2026-10-01", value: 3 },
-                ].reverse(),
-            ).year,
-        ).toBeUndefined();
+    it("are left out where the history doesn't reach, but a range starts from the first day it has", () => {
+        expect(changeSince(series, "2025-11-18")).toBeUndefined();
+        expect(changeSince(series, undefined)).toBeUndefined();
+        expect(changeOver(series, "2025-11-17")).toBeCloseTo(1.114, 6);
+        expect(changeOver([], "2025-11-17")).toBeUndefined();
+    });
+
+    it("go back by the maturity's own length on the line", () => {
+        expect(maturityBefore("1 week", "2026-12-11")).toBe("2026-12-04");
+        expect(maturityBefore("1 month", "2026-03-31")).toBe("2026-02-28");
+        expect(maturityBefore("12 months", "2026-12-11")).toBe("2025-12-11");
+        expect(maturityBefore("overnight", "2026-12-11")).toBeUndefined();
+    });
+});
+
+describe("the nearest day", () => {
+    const series: Point[] = [
+        { day: "2026-12-11", value: 1 },
+        { day: "2026-12-14", value: 2 },
+    ];
+
+    it("is on either side of a weekend, and the last or the first outside the series", () => {
+        expect(nearest(series, "2026-12-12")?.day).toBe("2026-12-11");
+        expect(nearest(series, "2026-12-13")?.day).toBe("2026-12-14");
+        expect(nearest(series, "2026-12-20")?.day).toBe("2026-12-14");
+        expect(nearest(series, "2026-12-01")?.day).toBe("2026-12-11");
+        expect(nearest([], "2026-12-01")).toBeUndefined();
     });
 });
 

@@ -1,26 +1,47 @@
 /**
  * The Euribor card: a maturity's newest rate and its history, the ECB's deposit facility rate on the same chart, and the
- * loans that follow the maturity. Its layout follows the number of loans: none, the rate and the chart; one or two, a
- * tile per loan over the chart; three or more, the rate and the chart over a table of the loans.
+ * loans that follow the maturity. One or two loans are tiles over the chart, more are rows under it. The line layout is
+ * the rate and its change on one row, which opens the whole card over itself.
  *
- * The card is as tall as the rows it is given. Everything but the chart keeps to lines that never wrap, and the chart
- * takes what is left, so the height never depends on the data.
+ * The card's height follows from its configuration and the number of loans. Everything but the chart keeps to lines that
+ * never wrap, and the chart takes what is left of the rows.
  */
-import { LitElement, css, html, nothing } from "lit";
+import { LitElement, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
+import { guard } from "lit/directives/guard.js";
 
-import { chart, scale } from "./chart";
-import type { ChartInput, ChartLoan } from "./chart";
-import { CARD_VERSION, DEFAULT_ROWS, LOAN_COLORS, ROW_GAP, ROW_HEIGHT, STALE_HOURS, minimumRows } from "./const";
-import { rateSensors, sources } from "./data";
+import { GestureDetector, isTappable } from "./actions";
+import type { Gesture } from "./actions";
+import { axis, plot, pointer, scale } from "./chart";
+import type { ChartInput, ChartTexts, Scale } from "./chart";
+import { CARD_VERSION, STALE_HOURS, loanColor } from "./const";
+import { PLATFORM, rateSensors, sources } from "./data";
 import type { Loan, Sources } from "./data";
 import "./editor";
+import { formatDay, formatFullDay, formatMonth, formatNumber, languageOf, percentSign, todayIn } from "./format";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { availableRanges, changes, periodsFrom, points, rangeStart } from "./series";
+import { lineRest, measureLine, placeDialog } from "./look";
+import type { LineFit, LinePart } from "./look";
+import {
+    RANGES,
+    availableRanges,
+    changeOver,
+    changeSince,
+    maturityBefore,
+    nearest,
+    periodsFrom,
+    points,
+    rangeStart,
+    valueOn,
+} from "./series";
 import type { LockPeriod, Point, RangeKey, StatisticRow } from "./series";
-import type { EuriborCardConfig } from "./types";
+import { SideScroll } from "./side-scroll";
+import { MOST_TILES, heightOf, rowsOf, validChartRows } from "./size";
+import { styles } from "./styles";
+import { ECB_MODES, LAYOUTS, LOAN_MARKS } from "./types";
+import type { EcbMode, EuriborCardConfig, LoanMarks } from "./types";
 
 interface CardRegistration {
     type: string;
@@ -48,18 +69,47 @@ const HISTORY_START = "1998-12-30T00:00:00Z";
 // latter a few times at most.
 const RETRY_MS = 60_000;
 const MAX_RETRIES = 5;
+// Without a change in its own sensors the card is still drawn this often, for a new day, an old rate and the retries.
+const REDRAW_MS = 60_000;
+
+/** The options that are the line's own, not the whole card's that it opens. */
+const LINE_OPTIONS = ["layout", "title", "icon", "grid_options", "layout_options", "visibility"];
 
 export class EuriborCard extends LitElement {
+    static styles = styles;
+
     @property({ attribute: false }) public hass?: HomeAssistant;
     @property({ attribute: false }) public layout?: string;
     @state() private config?: EuriborCardConfig;
     @state() private statistics?: Statistics;
     @state() private range?: RangeKey;
+    /** The day of the chart pointed at. */
     @state() private hover?: string;
+    /** The plot's inside, in pixels. */
     @state() private size = { width: 0, height: 0 };
+    @state() private lineFit: LineFit = { rest: "words", label: true };
+
+    private found?: Sources;
+    /** The number of loans last found, which the height keeps while the sensors are unavailable. */
+    private loanCount = 0;
+    private input?: ChartInput;
+    private scale?: Scale;
+    private drawnAt = 0;
     private loading?: string;
     private failed?: { key: string; at: number };
-    private observer?: ResizeObserver;
+    private observed?: Element;
+    private inner?: EuriborCard;
+    private tapped?: string;
+    private readonly gestures = new GestureDetector(
+        () => this.config,
+        (gesture) => this.act(gesture),
+    );
+    private readonly resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => this.measure());
+
+    constructor() {
+        super();
+        new SideScroll(this, () => this.renderRoot?.querySelectorAll<HTMLElement>(".look-side-scroll") ?? []);
+    }
 
     public static getConfigElement(): HTMLElement {
         return document.createElement("euribor-card-editor");
@@ -70,8 +120,28 @@ export class EuriborCard extends LitElement {
     }
 
     public setConfig(config: EuriborCardConfig): void {
+        const fail = (key: string) => {
+            throw new Error(translate(browserLanguage(), `errors.${key}`));
+        };
         if (!config) {
-            throw new Error("Invalid configuration");
+            fail("invalid_configuration");
+        }
+        if (!LAYOUTS.includes(config.layout ?? "full")) {
+            fail("invalid_layout");
+        }
+        if (!validChartRows(config.chart_rows)) {
+            fail("invalid_chart_rows");
+        }
+        // A mistyped value would draw a part of the card wrong without a word.
+        const named = { loans_on_chart: LOAN_MARKS, ecb: ECB_MODES, range: RANGES.map(({ key }) => key) };
+        for (const [name, values] of Object.entries(named)) {
+            const value = config[name];
+            if (value !== undefined && value !== null && !values.some((allowed) => allowed === value)) {
+                throw new Error(`${translate(browserLanguage(), "errors.invalid_configuration")}: ${name} (${values.join(", ")})`);
+            }
+        }
+        if (config.loans !== undefined && config.loans !== null && !Array.isArray(config.loans)) {
+            throw new Error(`${translate(browserLanguage(), "errors.invalid_configuration")}: loans ([])`);
         }
         if (config.range !== this.config?.range) {
             this.range = undefined;
@@ -79,299 +149,569 @@ export class EuriborCard extends LitElement {
         this.config = { ...config };
     }
 
-    public getGridOptions(): Record<string, unknown> {
-        return { columns: 12, min_columns: 12, rows: DEFAULT_ROWS, min_rows: minimumRows(this.sources()?.loans.length ?? 0) };
-    }
+    // ---- The height ----
 
     public getCardSize(): number {
-        return DEFAULT_ROWS;
+        return Math.ceil(heightOf(this.rows()) / 50);
+    }
+
+    /** The rows follow from the configuration and the loans, so a sections view's layout tab can't change them. */
+    public getGridOptions(): Record<string, unknown> {
+        const rows = this.rows();
+        return { columns: 12, min_columns: 12, rows, min_rows: rows, max_rows: rows };
+    }
+
+    private rows(): number {
+        return rowsOf(this.config ?? {}, this.loanCount);
+    }
+
+    // ---- The card's life ----
+
+    public connectedCallback(): void {
+        super.connectedCallback();
+        // Back on the page, such as after a change of view, the size is watched again.
+        if (this.hass) {
+            this.requestUpdate();
+        }
     }
 
     public disconnectedCallback(): void {
         super.disconnectedCallback();
-        this.observer?.disconnect();
-        this.observer = undefined;
+        this.resizes?.disconnect();
+        this.observed = undefined;
+        this.gestures.dispose();
+        this.stopFollowing();
+    }
+
+    /** Home Assistant hands over a new `hass` at every change of any state, and few of them are the integration's. */
+    protected shouldUpdate(changed: PropertyValues): boolean {
+        const previous = changed.get("hass") as HomeAssistant | undefined;
+        const hass = this.hass;
+        if (!previous || !hass || [...changed.keys()].some((key) => key !== "hass") || Date.now() - this.drawnAt > REDRAW_MS) {
+            return true;
+        }
+        return (
+            previous.entities !== hass.entities ||
+            previous.locale !== hass.locale ||
+            previous.language !== hass.language ||
+            previous.config?.time_zone !== hass.config?.time_zone ||
+            Object.values(hass.entities ?? {}).some(
+                (entry) => entry?.platform === PLATFORM && previous.states[entry.entity_id] !== hass.states[entry.entity_id],
+            )
+        );
+    }
+
+    protected willUpdate(changed: PropertyValues): void {
+        if (changed.size === 1 && changed.has("hover")) {
+            return;
+        }
+        this.drawnAt = Date.now();
+        // The line shows no loans, so it asks for none of their lock periods either.
+        this.found =
+            this.hass && this.config?.entity ? sources(this.hass, this.config.entity, this.isLine() ? [] : this.config.loans) : undefined;
+        this.loanCount = this.found?.loans.length ?? this.loanCount;
+        this.input = this.found && this.chartInput(this.found);
+        this.scale = this.input && scale(this.input);
     }
 
     protected updated(changed: PropertyValues): void {
         super.updated(changed);
-        this.observeChart();
+        if (this.inner && changed.has("hass")) {
+            this.inner.hass = this.hass;
+        }
+        this.watch();
         if (changed.has("hass") || changed.has("config")) {
             void this.loadStatistics();
         }
     }
 
-    protected render(): TemplateResult {
-        const found = this.sources();
-        const outside = this.layout !== "grid" ? `height: ${DEFAULT_ROWS * ROW_HEIGHT + (DEFAULT_ROWS - 1) * ROW_GAP}px` : "";
-        if (!this.config?.entity || !found) {
-            return html`<ha-card style=${outside}
-                ><div class="message">${this.text(this.config?.entity ? "card.unavailable" : "card.no_entity")}</div></ha-card
-            >`;
+    private isLine(): boolean {
+        return this.config?.layout === "line";
+    }
+
+    /** Watches the plot, or the whole line, whose sizes decide what is drawn. */
+    private watch(): void {
+        const part = this.renderRoot.querySelector(this.isLine() ? ".look-line" : ".plot") ?? undefined;
+        if (part !== this.observed) {
+            this.resizes?.disconnect();
+            if (part) {
+                this.resizes?.observe(part);
+            }
+            this.observed = part;
         }
-        const loans = found.loans;
-        const body = !loans.length ? this.layoutRate(found) : loans.length <= 2 ? this.layoutTiles(found) : this.layoutTable(found);
-        return html`<ha-card style=${outside}>${body}</ha-card>`;
+        this.measure();
     }
 
-    /** No loans: the rate in the header, its changes, the chart. */
-    private layoutRate(found: Sources): TemplateResult {
-        return html`${this.header(found)}${this.changeChips(false)}${this.chartBox(found, [])}${this.legend(found, false)}`;
+    private measure(): void {
+        if (this.isLine()) {
+            const fit = measureLine(this.renderRoot, this.lineFit);
+            if (fit.rest !== this.lineFit.rest) {
+                this.lineFit = fit;
+            }
+            return;
+        }
+        const box = this.renderRoot.querySelector(".plot");
+        if (box && (box.clientWidth !== this.size.width || box.clientHeight !== this.size.height)) {
+            this.size = { width: box.clientWidth, height: box.clientHeight };
+        }
     }
 
-    /** One or two loans: a tile each, then the rate on one line and the chart. */
-    private layoutTiles(found: Sources): TemplateResult {
-        const one = found.loans.length === 1;
-        const tiles = found.loans.map((loan, index) => {
-            const change = loan.change;
-            // Two tiles on a narrow card have room for the shortest notice only.
-            const next = loan.pending
-                ? html`<span class="pending"
-                      ><ha-icon icon="mdi:timer-sand"></ha-icon
-                      ><span class=${one ? "" : "pending-wide"}>${this.text(one ? "card.pending_long" : "card.pending_short")}</span
-                      >${one ? nothing : html`<span class="pending-narrow">${this.text("card.pending_tiny")}</span>`}</span
-                  >`
-                : html`${one ? `${this.text("card.next")} ` : ""}<b class=${this.tone(change, true)}>${this.signed(change, 3)}</b> →
-                      ${this.percent(loan.rateToday, 3)}`;
-            const locked =
-                one && loan.locked !== undefined
-                    ? ` · ${this.text("card.locked_line").replace("{rate}", this.number(loan.locked, 3)).replace("{margin}", this.number(loan.margin, 2))}`
-                    : "";
-            return html`<div class="tile">
-                <div class="tile-name line" title=${loan.name}>
-                    <span class="dot" style="background: ${LOAN_COLORS[index % LOAN_COLORS.length]}"></span>${loan.name}
-                </div>
-                <div class="tile-rate">${this.percent(loan.rate, 3)}</div>
-                <div class="tile-line line">${next}</div>
-                <div class="tile-line line">${this.resetLine(loan)}${locked}</div>
-            </div>`;
-        });
-        return html`<div class="tiles" style="grid-template-columns: repeat(${found.loans.length}, minmax(0, 1fr))">${tiles}</div>
-            <div class="rate-line">
-                <div class="line">
-                    <span class="title">${this.cardTitle(found)}</span>
-                    <span class="rate-small ${this.stale(found) ? "stale" : ""}">${this.percent(Number(found.rate.state), 3)}</span>
-                </div>
-                ${this.ranges()}
-            </div>
-            ${this.published(found)}${this.chartBox(found, found.loans)}${this.legend(found, this.loanMarks() === "lines")}`;
+    // ---- Drawing ----
+
+    protected render(): TemplateResult | typeof nothing {
+        if (!this.hass || !this.config) {
+            return nothing;
+        }
+        const found = this.found;
+        if (!found) {
+            return this.card(
+                html`<div class="card">
+                    <div class="message">${this.text(this.config.entity ? "card.unavailable" : "card.no_entity")}</div>
+                </div>`,
+            );
+        }
+        if (this.isLine()) {
+            return html`${this.card(this.line(found))}
+                <dialog
+                    class="look-dialog"
+                    aria-label=${this.name(found)}
+                    @close=${this.wholeClosed}
+                    @click=${this.wholeClicked}
+                ></dialog>`;
+        }
+        const tiles = found.loans.length <= MOST_TILES;
+        return this.card(
+            html`<div class="card">
+                ${this.header(found)} ${tiles ? this.tiles(found.loans) : nothing} ${this.ranges()} ${this.chart(found)}
+                ${tiles ? nothing : this.loanRows(found.loans)}
+            </div>`,
+        );
     }
 
-    /** Three or more loans: the header and the chart, then a line per loan. */
-    private layoutTable(found: Sources): TemplateResult {
-        const rows = found.loans.map((loan, index) => {
-            const next = loan.pending
-                ? html`<span class="pending"><ha-icon icon="mdi:timer-sand"></ha-icon>${this.text("card.pending_tiny")}</span>`
-                : html`<b>${this.percent(loan.rateToday, 2)}</b>
-                      <span class=${this.tone(loan.change, true)}>${this.signed(loan.change, 2)}</span>`;
-            return html`<div class="loan-row">
-                <span class="loan-name"
-                    ><span class="dot" style="background: ${LOAN_COLORS[index % LOAN_COLORS.length]}"></span
-                    ><span class="line">${loan.name}</span></span
-                >
-                <span class="loan-now">${this.percent(loan.rate, 2)}</span>
-                <span class="loan-next">${next} · ${loan.nextReset ? this.shortDate(loan.nextReset) : ""}</span>
-            </div>`;
-        });
-        return html`${this.header(found)}${this.changeChips(true)}${this.chartBox(found, found.loans)}${this.legend(found, this.loanMarks() === "lines")}
-            <div class="loans">
-                <div class="loan-row loan-head">
-                    <span></span><span>${this.text("card.now")}</span><span>${this.text("card.at_reset")}</span>
-                </div>
-                ${rows}
-            </div>`;
+    private card(content: TemplateResult): TemplateResult {
+        return html`<ha-card style="height: ${heightOf(this.rows())}px">${content}</ha-card>`;
     }
 
     private header(found: Sources): TemplateResult {
-        return html`<div class="header">
-                <div class="header-text">
-                    <div class="title line">${this.cardTitle(found)}</div>
-                    <div class="rate-big ${this.stale(found) ? "stale" : ""}">
-                        ${this.number(Number(found.rate.state), 3)}<small> %</small>
-                    </div>
-                </div>
-                ${this.ranges()}
+        const title = this.heading(found);
+        const days = this.staleDays(found);
+        const day = found.rate.attributes.latest_date;
+        const rate = html`${this.percent(Number(found.rate.state), 3)}`;
+        return html`<div class="look-header">
+                ${this.config?.icon ? html`<div class="look-disc"><ha-icon .icon=${this.config.icon}></ha-icon></div>` : nothing}
+                <span class="look-title" title=${title}>${title}</span>
+                ${this.tappable(found.rate.entity_id, `reading ${days === undefined ? "" : "old"}`, rate)}
+                ${
+                    this.hasAttribute("in-dialog")
+                        ? html`<button
+                              class="close"
+                              title=${this.text("card.close")}
+                              aria-label=${this.text("card.close")}
+                              @click=${() => this.closest("dialog")?.close()}
+                          >
+                              <ha-icon icon="mdi:close"></ha-icon>
+                          </button>`
+                        : nothing
+                }
             </div>
-            ${this.published(found)}`;
+            <div class="look-sub ${days === undefined ? "" : "warn"}">
+                ${
+                    days !== undefined
+                        ? this.text("card.stale", { days: String(days) })
+                        : typeof day === "string"
+                          ? this.text("card.rate_day", { date: formatDay(this.hass, day) })
+                          : ""
+                }
+            </div>`;
     }
 
-    private published(found: Sources): TemplateResult {
-        const hours = this.ageHours(found);
-        if (hours !== undefined && hours > STALE_HOURS) {
-            return html`<div class="published stale-text line">
-                <ha-icon icon="mdi:clock-alert-outline"></ha-icon
-                >${this.text("card.stale").replace("{days}", String(Math.floor(hours / 24)))}
-            </div>`;
+    // ---- The loans ----
+
+    private tiles(loans: Loan[]): TemplateResult | typeof nothing {
+        if (!loans.length) {
+            return nothing;
         }
-        const day = found.rate.attributes.latest_date;
-        const at = found.published?.state ? new Date(found.published.state) : undefined;
-        const when = at && !Number.isNaN(at.getTime()) ? this.dateTime(at) : "";
-        return html`<div class="published line">
-            ${typeof day === "string" ? this.text("card.published").replace("{date}", this.shortDate(day)).replace("{published}", when) : ""}
+        const one = loans.length === 1;
+        return html`<div class="tiles" style="grid-template-columns: repeat(${loans.length}, minmax(0, 1fr))">
+            ${loans.map((loan, index) => {
+                const locked =
+                    one && loan.locked !== undefined
+                        ? ` · ${this.text("card.locked_line", { rate: this.number(loan.locked, 3), margin: this.number(loan.margin, 2) })}`
+                        : "";
+                const pending = this.text(one ? "card.pending_long" : "card.pending");
+                const reset = `${this.resetDay(loan)}${locked}`;
+                const next = loan.pending
+                    ? html`<span class="wait" title=${pending}>${pending}</span>`
+                    : html`${one ? `${this.text("card.next")} ` : ""}${this.change(loan)}`;
+                return this.tappable(
+                    loan.entity,
+                    "tile",
+                    html`<span class="cut" title=${loan.name}>${this.dot(index)}${loan.name}</span>
+                        <div class="tile-value">${this.percent(loan.rate, 3)}</div>
+                        <span class="cut">${next}</span>
+                        <span class="cut" title=${reset}>${reset}</span>`,
+                );
+            })}
         </div>`;
     }
 
-    private changeChips(loans: boolean): TemplateResult {
-        const { month, year } = changes(this.statistics?.rates ?? []);
-        const chip = (label: string, value: number | undefined) =>
-            value === undefined ? nothing : html`<span class="chip ${this.tone(value, loans)}">${label} ${this.signed(value, 3)}</span>`;
-        return html`<div class="chips">${chip(this.text("card.month"), month)}${chip(this.text("card.year"), year)}</div>`;
+    private loanRows(loans: Loan[]): TemplateResult {
+        return html`<div class="loans">
+            ${loans.map((loan, index) => {
+                const reset = this.text("card.reset", { date: this.resetDay(loan) });
+                return this.tappable(
+                    loan.entity,
+                    "loan",
+                    html`<span>
+                            <span class="loan-main cut" title=${loan.name}>${this.dot(index)}${loan.name}</span>
+                            <span class="loan-more cut" title=${reset}>${reset}</span>
+                        </span>
+                        <span>
+                            <span class="loan-main cut">${this.percent(loan.rate, 3)}</span>
+                            <span class="loan-more cut"
+                                >${loan.pending ? html`<span class="wait">${this.text("card.pending")}</span>` : this.change(loan)}</span
+                            >
+                        </span>`,
+                );
+            })}
+        </div>`;
     }
 
+    private dot(index: number): TemplateResult {
+        return html`<i class="dot" style="background: ${loanColor(index)}"></i>`;
+    }
+
+    /** What the loan's rate would change by at the newest Euribor, and to. A rise is red, as a borrower sees it. */
+    private change(loan: Loan): TemplateResult {
+        const tone = !loan.change ? "" : loan.change > 0 ? "up" : "down";
+        return html`<b class=${tone}>${this.signed(loan.change)}</b> → ${this.percent(loan.rateToday, 3)}`;
+    }
+
+    private resetDay(loan: Loan): string {
+        if (!loan.nextReset) {
+            return "–";
+        }
+        const days = Math.round((Date.parse(loan.nextReset) - Date.parse(this.today())) / 86_400_000);
+        return `${formatFullDay(this.hass, loan.nextReset)} · ${this.text("card.days", { days: String(days) })}`;
+    }
+
+    /** A part that stands for a sensor, which a tap, a hold or a double tap acts on. */
+    private tappable(entity: string, classes: string, content: TemplateResult): TemplateResult {
+        if (!isTappable(this.config ?? {})) {
+            return html`<div class=${classes}>${content}</div>`;
+        }
+        return html`<div
+            class=${classes}
+            role="button"
+            tabindex="0"
+            @pointerdown=${(event: PointerEvent) => {
+                this.tapped = entity;
+                this.gestures.pointerDown(event);
+            }}
+            @pointerup=${() => this.gestures.pointerUp()}
+            @pointercancel=${() => this.gestures.pointerUp()}
+            @pointerleave=${() => this.gestures.pointerUp()}
+            @click=${() => {
+                this.tapped = entity;
+                this.gestures.click();
+            }}
+            @keydown=${(event: KeyboardEvent) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    this.tapped = entity;
+                    this.gestures.click();
+                }
+            }}
+        >
+            ${content}
+        </div>`;
+    }
+
+    private act(gesture: Gesture): void {
+        const { tap_action, hold_action, double_tap_action } = this.config ?? {};
+        this.dispatchEvent(
+            new CustomEvent("hass-action", {
+                detail: { config: { entity: this.tapped, tap_action, hold_action, double_tap_action }, action: gesture },
+                bubbles: true,
+                composed: true,
+            }),
+        );
+    }
+
+    // ---- The chart ----
+
+    /** The ranges, with the change over the one shown. The row holds its place while the history loads. */
     private ranges(): TemplateResult | typeof nothing {
-        const available = this.availableRanges();
-        if (available.length < 2 || this.config?.show_ranges === false) {
+        if (this.config?.show_ranges === false) {
             return nothing;
         }
+        const rates = this.statistics?.rates ?? [];
         const current = this.currentRange();
+        // Counted back from the newest rate's day, as the line's is, so a year's change is the same on both.
+        const change = changeOver(rates, rangeStart(current, rates, rates.at(-1)?.day ?? this.today()));
         return html`<div class="ranges">
-                ${available.map(
+            <div class="look-pills look-side-scroll" role="group" aria-label=${this.text("card.range")}>
+                ${this.availableRanges().map(
                     (key) =>
-                        html`<button class=${key === current ? "on" : ""} @click=${() => (this.range = key)}>
+                        html`<button
+                            class="look-pill ${key === current ? "on" : ""}"
+                            aria-pressed=${key === current ? "true" : "false"}
+                            @click=${() => {
+                                this.range = key;
+                                this.hover = undefined;
+                            }}
+                        >
                             ${this.text(`ranges.${key}`)}
                         </button>`,
                 )}
             </div>
-            <select
-                class="range-select"
-                aria-label=${this.text("card.range")}
-                @change=${(event: Event) => (this.range = (event.target as HTMLSelectElement).value as RangeKey)}
-            >
-                ${available.map((key) => html`<option value=${key} ?selected=${key === current}>${this.text(`ranges.${key}`)}</option>`)}
-            </select>`;
-    }
-
-    private chartBox(found: Sources, loans: Loan[]): TemplateResult {
-        const input = this.chartInput(found, loans);
-        const point = this.hover && input ? input.rates.find((rate) => rate.day === this.hover) : undefined;
-        const ecb =
-            point && found.ecbRate && this.ecbMode() !== "none"
-                ? this.statistics?.ecb.filter((rate) => rate.day <= point.day).at(-1)
-                : undefined;
-        return html`<div class="chart" @pointermove=${this.pointerMove} @pointerleave=${() => (this.hover = undefined)}>
-            ${
-                point
-                    ? html`<div class="readout">
-                          ${this.shortDate(point.day, true)} ·
-                          <b>${this.percent(point.value, 3)}</b
-                          >${ecb ? html` · ${this.text("card.ecb_short")} ${this.percent(ecb.value, 2)}` : nothing}
-                      </div>`
-                    : nothing
-            }
-            ${input ? chart(input) : nothing}
+            ${change === undefined ? nothing : html`<span class="change">${this.text("card.change", { change: this.signed(change) })}</span>`}
         </div>`;
     }
 
-    private chartInput(found: Sources, loans: Loan[]): ChartInput | undefined {
-        const rates = this.statistics?.rates ?? [];
-        if (!this.size.width || !this.size.height || !rates.length) {
-            return undefined;
-        }
-        const today = this.today();
-        const start = rangeStart(this.currentRange(), rates, today);
-        // The ECB's rate from the range on, with the day before it, so a step on the first day still shows as a step.
-        const ecbAll = found.ecbRate ? (this.statistics?.ecb ?? []) : [];
-        const ecbBefore = ecbAll.filter((point) => point.day < start).at(-1);
-        const ecb = [...(ecbBefore ? [ecbBefore] : []), ...ecbAll.filter((point) => point.day >= start)];
-        const chartLoans: ChartLoan[] = loans.map((loan, index) => ({
-            color: LOAN_COLORS[index % LOAN_COLORS.length],
-            periods: (this.statistics?.periods[loan.entity] ?? []).filter((period) => period.until > start),
-        }));
+    private chart(found: Sources): TemplateResult {
+        const { input, scale: drawn } = this;
+        const point = input && this.hover ? input.rates.find((rate) => rate.day === this.hover) : undefined;
+        return html`<div class="chart">
+            <div
+                class="plot look-plot"
+                tabindex="0"
+                role="img"
+                aria-label=${this.text("card.chart")}
+                @pointerdown=${this.pointAt}
+                @pointermove=${this.pointAt}
+                @pointerleave=${(event: PointerEvent) => {
+                    // A touch ends with the finger leaving, so the day it showed stays until the next touch.
+                    if (event.pointerType !== "touch") {
+                        this.hover = undefined;
+                    }
+                }}
+                @keydown=${this.moveAlong}
+                @blur=${() => (this.hover = undefined)}
+            >
+                ${guard([input, this.hass?.locale, this.hass?.language], () => (input && drawn ? plot(input, drawn, this.chartTexts()) : nothing))}
+                ${input && drawn && point ? pointer(input, drawn, point) : nothing} ${this.legend(found)}
+            </div>
+            <div class="axis">
+                ${guard([input, this.hass?.locale, this.hass?.language], () => (input && drawn ? axis(drawn, input.width, this.chartTexts()) : nothing))}
+            </div>
+            ${input && drawn && point ? this.tip(found, input, drawn, point) : nothing}
+        </div>`;
+    }
+
+    private chartTexts(): ChartTexts {
         return {
-            width: this.size.width,
-            height: this.size.height,
-            start,
-            today,
-            rates: rates.filter((point) => point.day >= start),
-            ecb,
-            ecbMode: this.ecbMode(),
-            loans: chartLoans,
-            loanMarks: loans.length ? this.loanMarks() : "none",
-            hover: this.hover,
-            number: (value, digits) => this.number(value, digits),
-            month: (day) => this.monthLabel(day),
-            date: (day) => this.shortDate(day, true),
+            number: (value, digits, signed) => formatNumber(this.hass, value, digits, signed),
+            percent: percentSign(this.hass),
+            day: (day) => formatDay(this.hass, day),
+            month: (day) => formatMonth(this.hass, day),
         };
     }
 
-    // The rate's own line needs no entry, as the title above it names it in the same colour.
-    private legend(found: Sources, locked: boolean): TemplateResult | typeof nothing {
-        const ecb = !!found.ecbRate && this.ecbMode() === "steps";
-        if (!locked && !ecb) {
+    private chartInput(found: Sources): ChartInput | undefined {
+        const all = this.statistics?.rates ?? [];
+        if (!this.size.width || !this.size.height || !all.length) {
+            return undefined;
+        }
+        const today = this.today();
+        const start = rangeStart(this.currentRange(), all, today);
+        const rates = all.filter((point) => point.day >= start);
+        // The history can be older than the range, such as after a long outage.
+        if (!rates.length) {
+            return undefined;
+        }
+        const ecbAll = found.ecbRate ? (this.statistics?.ecb ?? []) : [];
+        const before = ecbAll.filter((point) => point.day < start).at(-1);
+        return {
+            ...this.size,
+            start,
+            today,
+            rates,
+            ecb: [...(before ? [before] : []), ...ecbAll.filter((point) => point.day >= start)],
+            ecbMode: this.ecbMode(),
+            loans: found.loans.map((loan, index) => ({
+                color: loanColor(index),
+                periods: (this.statistics?.periods[loan.entity] ?? []).filter((period) => period.until > start),
+            })),
+            loanMarks: this.loanMarks(),
+            legend: this.hasLegend(found),
+        };
+    }
+
+    private showsEcb(found: Sources): boolean {
+        return !!found.ecbRate && this.ecbMode() !== "none";
+    }
+
+    private showsLocked(found: Sources): boolean {
+        return found.loans.length > 0 && this.loanMarks() !== "none";
+    }
+
+    private hasLegend(found: Sources): boolean {
+        return this.showsEcb(found) || this.showsLocked(found);
+    }
+
+    // The rate's own line needs no entry, as it is what the title names.
+    private legend(found: Sources): TemplateResult | typeof nothing {
+        if (!this.hasLegend(found)) {
             return nothing;
         }
-        return html`<div class="legend">
+        return html`<div class="look-plate look-legend">
             ${
-                locked
-                    ? html`<span
-                          ><span class="lock-swatches ${found.loans.length > 2 ? "many" : ""}"
-                              >${found.loans.map(
-                                  (_, index) =>
-                                      html`<i
-                                          class="swatch lock-swatch"
-                                          style="background: ${LOAN_COLORS[index % LOAN_COLORS.length]}"
-                                      ></i>`,
-                              )}</span
-                          >${this.text("card.locked_legend")}</span
+                this.showsLocked(found)
+                    ? html`<span class=${found.loans.length > MOST_TILES ? "many" : ""}
+                          >${found.loans.map((_, index) => html`<i style="background: ${loanColor(index)}"></i>`)}${this.text("card.locked_legend")}</span
                       >`
                     : nothing
             }
-            ${ecb ? html`<span><i class="swatch ecb-swatch"></i>${this.text("card.ecb_legend")}</span>` : nothing}
+            ${this.showsEcb(found) ? html`<span><i class="ecb-key"></i>${this.text("card.ecb_legend")}</span>` : nothing}
         </div>`;
     }
 
-    private pointerMove(event: PointerEvent): void {
-        const found = this.sources();
-        const svg = (event.currentTarget as HTMLElement).querySelector("svg");
-        const input = found ? this.chartInput(found, found.loans) : undefined;
-        if (!svg || !input) {
+    /** The rates of the day pointed at: the Euribor's, the ECB's, and each loan's with today's margin. */
+    private tip(found: Sources, input: ChartInput, drawn: Scale, { day, value }: Point): TemplateResult {
+        const x = drawn.x(Date.parse(`${day}T12:00:00Z`));
+        const place = x < input.width / 2 ? `left: ${(x + 12).toFixed(0)}px` : `right: ${(input.width - x + 12).toFixed(0)}px`;
+        const ecb = this.showsEcb(found) ? valueOn(this.statistics?.ecb ?? [], day) : undefined;
+        const row = (color: string, name: string, rate: string) =>
+            html`<span
+                ><span><i class="dot" style="background: ${color}"></i>${name}</span><span>${rate}</span></span
+            >`;
+        return html`<div class="look-tip" style="${place}; top: 4px" aria-hidden="true">
+            <b>${formatFullDay(this.hass, day)}</b>
+            ${row("var(--euribor-rate)", "Euribor", this.percent(value, 3))}
+            ${ecb ? row("var(--euribor-ecb)", this.text("card.ecb_short"), this.percent(ecb.value, 2)) : nothing}
+            ${found.loans.map((loan, index) => {
+                const period = this.statistics?.periods[loan.entity]?.find(({ reset, until }) => reset <= day && day < until);
+                return period ? row(loanColor(index), loan.name, this.percent(period.locked.value + loan.margin, 3)) : nothing;
+            })}
+        </div>`;
+    }
+
+    private readonly pointAt = (event: PointerEvent): void => {
+        const { input, scale: drawn } = this;
+        if (input && drawn) {
+            const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+            this.hover = nearest(input.rates, drawn.dayAt(((event.clientX - box.left) / box.width) * input.width))?.day;
+        }
+    };
+
+    /** The arrow keys move along the days drawn, Home and End to their ends. */
+    private readonly moveAlong = (event: KeyboardEvent): void => {
+        const rates = this.input?.rates ?? [];
+        const last = rates.length - 1;
+        const at = rates.findIndex((point) => point.day === this.hover);
+        const current = at < 0 ? last : at;
+        const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: last }[event.key];
+        if (next !== undefined && last >= 0) {
+            event.preventDefault();
+            this.hover = rates[Math.min(Math.max(next, 0), last)].day;
+        }
+    };
+
+    // ---- The line ----
+
+    /** The rate on one row, with its change over the maturity's own length, which opens the whole card. */
+    private line(found: Sources): TemplateResult {
+        const title = this.heading(found);
+        const rates = this.statistics?.rates ?? [];
+        const newest = rates.at(-1);
+        const change = changeSince(rates, newest && maturityBefore(found.maturity, newest.day));
+        const rate = this.percent(Number(found.rate.state), 3);
+        const period = this.text(`periods.${found.maturity.replace(" ", "_")}`);
+        const days = this.staleDays(found);
+        const rest: LinePart[] =
+            change === undefined
+                ? []
+                : [{ long: `${period} ${this.signed(change)}`, short: this.signed(change), icon: "mdi:chart-line-variant" }];
+        const label = [
+            title || this.name(found),
+            rate,
+            rest[0]?.long,
+            days === undefined ? "" : this.text("card.stale", { days: String(days) }),
+        ]
+            .filter(Boolean)
+            .join(", ");
+        return html`<div
+            class="look-line look-line-inset look-fit-${this.lineFit.rest}"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            aria-label=${label}
+            title=${label}
+            @click=${this.openWhole}
+            @keydown=${(event: KeyboardEvent) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    this.openWhole();
+                }
+            }}
+        >
+            ${this.config?.icon ? html`<div class="look-disc"><ha-icon .icon=${this.config.icon}></ha-icon></div>` : nothing}
+            <span class="look-line-main">${title}</span>
+            ${lineRest(rest, this.lineFit)}
+            <span class="line-rate ${days === undefined ? "" : "old"}">${rate}</span>
+        </div>`;
+    }
+
+    private readonly openWhole = (): void => {
+        const dialog = this.renderRoot.querySelector<HTMLDialogElement>(".look-dialog");
+        if (!dialog || dialog.open || !this.config) {
             return;
         }
-        const box = svg.getBoundingClientRect();
-        const day = scale(input).dayAt(((event.clientX - box.left) / box.width) * input.width);
-        const point = input.rates.reduce<Point | undefined>(
-            (best, rate) =>
-                !best || Math.abs(Date.parse(rate.day) - Date.parse(day)) < Math.abs(Date.parse(best.day) - Date.parse(day)) ? rate : best,
-            undefined,
+        const inner = document.createElement("euribor-card") as EuriborCard;
+        inner.toggleAttribute("in-dialog", true);
+        inner.setConfig(
+            Object.fromEntries(Object.entries(this.config).filter(([key]) => !LINE_OPTIONS.includes(key))) as EuriborCardConfig,
         );
-        this.hover = point?.day;
+        inner.hass = this.hass;
+        this.inner = inner;
+        dialog.replaceChildren(inner);
+        dialog.showModal();
+        this.place();
+        this.dialogResizes?.observe(dialog);
+        window.addEventListener("resize", this.place);
+        window.addEventListener("scroll", this.place, true);
+        void inner.updateComplete.then(this.place);
+    };
+
+    /** Over the card, where it stays through scrolls and resizes. */
+    private readonly place = (): void => {
+        const dialog = this.renderRoot.querySelector<HTMLDialogElement>("dialog[open]");
+        const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
+        if (dialog && card) {
+            placeDialog(dialog, card);
+        }
+    };
+
+    private readonly dialogResizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(this.place);
+
+    private stopFollowing(): void {
+        this.dialogResizes?.disconnect();
+        window.removeEventListener("resize", this.place);
+        window.removeEventListener("scroll", this.place, true);
     }
 
-    private resetLine(loan: Loan): string {
-        if (!loan.nextReset) {
-            return "";
-        }
-        const days = Math.round((Date.parse(loan.nextReset) - Date.parse(this.today())) / 86_400_000);
-        return `${this.shortDate(loan.nextReset, true)} · ${this.text("card.days").replace("{days}", String(days))}`;
-    }
+    private readonly wholeClosed = (): void => {
+        this.stopFollowing();
+        this.renderRoot.querySelector(".look-dialog")?.replaceChildren();
+        this.inner = undefined;
+        this.renderRoot.querySelector<HTMLElement>(".look-line")?.focus();
+    };
 
-    private observeChart(): void {
-        const box = this.renderRoot.querySelector<HTMLElement>(".chart");
-        if (!box) {
-            return;
+    /** A tap on the backdrop, outside the dialog's box, closes it. */
+    private readonly wholeClicked = (event: MouseEvent): void => {
+        const dialog = event.currentTarget as HTMLDialogElement;
+        const box = dialog.getBoundingClientRect();
+        const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+        if (event.target === dialog && outside) {
+            dialog.close();
         }
-        if (!this.observer) {
-            this.observer = new ResizeObserver(() => this.measureChart());
-        }
-        this.observer.disconnect();
-        this.observer.observe(box);
-        this.measureChart();
-    }
+    };
 
-    private measureChart(): void {
-        const box = this.renderRoot.querySelector<HTMLElement>(".chart");
-        if (!box) {
-            return;
-        }
-        const width = Math.floor(box.clientWidth);
-        const height = Math.floor(box.clientHeight);
-        if (width !== this.size.width || height !== this.size.height) {
-            this.size = { width, height };
-        }
-    }
+    // ---- The data ----
 
     private async loadStatistics(): Promise<void> {
-        const found = this.sources();
+        const found = this.found;
         const hass = this.hass;
         const callWS = hass?.callWS?.bind(hass);
         if (!hass || !callWS || !found?.history) {
@@ -405,6 +745,10 @@ export class EuriborCard extends LitElement {
                 }),
                 ...found.loans.map((loan) => callWS<unknown>({ type: "euribor_rates/loan_periods", entity_id: loan.entity })),
             ]);
+            // A newer day's read has begun since, and its answer is the one to show.
+            if (this.loading !== key) {
+                return;
+            }
             const zone = hass.config?.time_zone;
             const rates = points(rows[found.history], zone);
             const ecb = found.ecbHistory ? points(rows[found.ecbHistory], zone) : [];
@@ -424,12 +768,10 @@ export class EuriborCard extends LitElement {
             this.failed = { key, at: now };
             console.error("euribor-card: the statistics couldn't be read", error);
         } finally {
-            this.loading = undefined;
+            if (this.loading === key) {
+                this.loading = undefined;
+            }
         }
-    }
-
-    private sources(): Sources | undefined {
-        return this.hass && this.config?.entity ? sources(this.hass, this.config.entity, this.config.loans) : undefined;
     }
 
     private availableRanges(): RangeKey[] {
@@ -445,431 +787,50 @@ export class EuriborCard extends LitElement {
         return available.includes(preset) ? preset : "all";
     }
 
-    private loanMarks() {
+    private loanMarks(): LoanMarks {
         return this.config?.loans_on_chart ?? "lines";
     }
 
-    private ecbMode() {
+    private ecbMode(): EcbMode {
         return this.config?.ecb ?? "steps";
     }
 
-    private ageHours(found: Sources): number | undefined {
-        const at = found.published?.state ? Date.parse(found.published.state) : NaN;
-        return Number.isNaN(at) ? undefined : (Date.now() - at) / 3_600_000;
+    /** How many days ago the newest rate was published, when that is too long ago for it to be the newest there is. */
+    private staleDays(found: Sources): number | undefined {
+        const hours = (Date.now() - Date.parse(found.published?.state ?? "")) / 3_600_000;
+        return hours > STALE_HOURS ? Math.floor(hours / 24) : undefined;
     }
 
-    private stale(found: Sources): boolean {
-        return (this.ageHours(found) ?? 0) > STALE_HOURS;
-    }
+    // ---- Texts ----
 
-    /** Red for a rise and green for a fall where loans show, as a borrower sees them, and neutral otherwise. */
-    private tone(value: number | undefined, loans: boolean): string {
-        if (!loans || value === undefined || value === 0) {
-            return "";
-        }
-        return value > 0 ? "up" : "down";
-    }
-
-    private cardTitle(found: Sources): string {
+    private name(found: Sources): string {
         return this.hass?.formatEntityName?.(found.rate, [{ type: "device" }]) || String(found.rate.attributes.friendly_name ?? "Euribor");
     }
 
+    /** A title of only spaces is none. */
+    private heading(found: Sources): string {
+        return this.config?.title ? this.config.title.trim() : this.name(found);
+    }
+
     private today(): string {
-        return new Intl.DateTimeFormat("en-CA", {
-            timeZone: this.hass?.config?.time_zone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-        }).format(new Date());
+        return todayIn(this.hass?.config?.time_zone);
     }
 
     private number(value: number, digits: number): string {
-        return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+        return formatNumber(this.hass, value, digits);
     }
 
     private percent(value: number | undefined, digits: number): string {
-        return value === undefined || Number.isNaN(value) ? "–" : `${this.number(value, digits)} %`;
+        return value === undefined || Number.isNaN(value) ? "–" : `${this.number(value, digits)}${percentSign(this.hass)}`;
     }
 
-    private signed(value: number | undefined, digits: number): string {
-        if (value === undefined) {
-            return "–";
-        }
-        return `${value > 0 ? "+" : value < 0 ? "−" : "±"}${this.number(Math.abs(value), digits)}`;
+    private signed(value: number | undefined): string {
+        return value === undefined ? "–" : formatNumber(this.hass, value, 3, true);
     }
 
-    private shortDate(day: string, year = false): string {
-        const options: Intl.DateTimeFormatOptions = year
-            ? { day: "numeric", month: "numeric", year: "numeric" }
-            : { day: "numeric", month: "numeric" };
-        return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+    private text(key: string, replacements?: Record<string, string>): string {
+        return translate(languageOf(this.hass), key, replacements);
     }
-
-    private dateTime(at: Date): string {
-        return new Intl.DateTimeFormat(this.language(), {
-            day: "numeric",
-            month: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-            timeZone: this.hass?.config?.time_zone,
-        }).format(at);
-    }
-
-    private monthLabel(day: string): string {
-        const date = new Date(`${day}T12:00:00Z`);
-        const span = this.currentRange() === "1m";
-        if (span) {
-            return this.shortDate(day);
-        }
-        const month = new Intl.DateTimeFormat(this.language(), { month: "short", timeZone: "UTC" }).format(date).replace(".", "");
-        return date.getUTCMonth() === 0 ? `${month} ${String(date.getUTCFullYear()).slice(2)}` : month;
-    }
-
-    private text(key: string): string {
-        return translate(this.language(), key);
-    }
-
-    private language(): string {
-        return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
-    }
-
-    static styles = css`
-        :host {
-            --euribor-card-rate: var(--primary-color);
-            --euribor-card-ecb: var(--purple-color, #926bc7);
-        }
-        ha-card {
-            box-sizing: border-box;
-            height: 100%;
-            padding: 16px;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            container-type: inline-size;
-        }
-        .message {
-            color: var(--secondary-text-color);
-        }
-        .line {
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            min-width: 0;
-        }
-        .header,
-        .rate-line {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 8px;
-            flex: none;
-        }
-        .rate-line {
-            align-items: baseline;
-            margin-top: 12px;
-        }
-        .header-text {
-            min-width: 0;
-        }
-        .title {
-            color: var(--secondary-text-color);
-            font-size: 14px;
-        }
-        .rate-big {
-            font-size: 28px;
-            font-weight: 600;
-            line-height: 1.15;
-            color: var(--euribor-card-rate);
-        }
-        .rate-big small {
-            font-size: 15px;
-            font-weight: 500;
-        }
-        .rate-small {
-            font-size: 16px;
-            font-weight: 600;
-            color: var(--euribor-card-rate);
-        }
-        .stale {
-            color: var(--secondary-text-color);
-        }
-        .published {
-            flex: none;
-            font-size: 12px;
-            color: var(--secondary-text-color);
-        }
-        .stale-text {
-            color: var(--warning-color);
-        }
-        .published ha-icon,
-        .pending ha-icon {
-            --mdc-icon-size: 14px;
-            vertical-align: -2px;
-            margin-right: 2px;
-        }
-        .chips {
-            display: flex;
-            gap: 6px;
-            margin-top: 6px;
-            flex: none;
-            min-height: 20px;
-        }
-        .chip {
-            font-size: 12px;
-            line-height: 18px;
-            padding: 0 7px;
-            border-radius: 999px;
-            background: rgba(127, 127, 127, 0.12);
-            color: var(--secondary-text-color);
-            white-space: nowrap;
-        }
-        .up {
-            color: var(--error-color);
-        }
-        .down {
-            color: var(--success-color);
-        }
-        .chip.up {
-            background: color-mix(in srgb, var(--error-color) 12%, transparent);
-        }
-        .chip.down {
-            background: color-mix(in srgb, var(--success-color) 12%, transparent);
-        }
-        .pending {
-            color: var(--warning-color);
-        }
-        .ranges {
-            display: flex;
-            gap: 2px;
-            flex: none;
-        }
-        .ranges button {
-            background: transparent;
-            border: 0;
-            color: var(--secondary-text-color);
-            font: inherit;
-            font-size: 12px;
-            padding: 3px 7px;
-            border-radius: 8px;
-            cursor: pointer;
-        }
-        .ranges button.on {
-            background: color-mix(in srgb, var(--primary-color) 15%, transparent);
-            color: var(--primary-color);
-        }
-        .range-select {
-            display: none;
-            flex: none;
-            font: inherit;
-            font-size: 12px;
-            color: var(--primary-color);
-            background: transparent;
-            border: 1px solid var(--divider-color);
-            border-radius: 8px;
-            padding: 2px 4px;
-        }
-        /* Below 394 px of card the six range buttons don't fit beside the title, so they turn into a list. */
-        .pending-narrow {
-            display: none;
-        }
-        @container (max-width: 360px) {
-            .ranges,
-            .pending-wide {
-                display: none;
-            }
-            .pending-narrow {
-                display: inline;
-            }
-            .range-select {
-                display: block;
-            }
-        }
-        .chart {
-            flex: 1 1 0;
-            min-height: 0;
-            margin: 8px -4px 0;
-            position: relative;
-            touch-action: pan-y;
-        }
-        .chart svg {
-            display: block;
-            position: absolute;
-            inset: 0;
-        }
-        .readout {
-            position: absolute;
-            top: 0;
-            left: 4px;
-            z-index: 1;
-            font-size: 12px;
-            padding: 1px 6px;
-            border-radius: 6px;
-            background: var(--card-background-color);
-            pointer-events: none;
-            white-space: nowrap;
-        }
-        .grid {
-            stroke: var(--divider-color);
-            stroke-width: 1;
-        }
-        .axis {
-            fill: var(--secondary-text-color);
-            font-size: 10px;
-        }
-        .rate {
-            fill: none;
-            stroke: var(--euribor-card-rate);
-            stroke-width: 1.6;
-            stroke-linejoin: round;
-        }
-        .ecb-step {
-            fill: none;
-            stroke: var(--euribor-card-ecb);
-            stroke-width: 1.5;
-            stroke-dasharray: 4 3;
-        }
-        .ecb {
-            fill: var(--euribor-card-ecb);
-        }
-        .ecb-mark {
-            stroke: var(--euribor-card-ecb);
-            opacity: 0.35;
-        }
-        .ecb-label {
-            fill: var(--euribor-card-ecb);
-            font-size: 9px;
-        }
-        .lock {
-            stroke-width: 3;
-            stroke-linecap: round;
-            opacity: 0.6;
-        }
-        .marker {
-            fill: var(--card-background-color);
-            stroke-width: 2;
-        }
-        .hover {
-            stroke: var(--secondary-text-color);
-            opacity: 0.6;
-        }
-        .hover-dot {
-            fill: var(--euribor-card-rate);
-        }
-        .legend {
-            display: flex;
-            justify-content: center;
-            gap: 12px;
-            margin-top: 4px;
-            flex: none;
-            font-size: 11px;
-            color: var(--secondary-text-color);
-            white-space: nowrap;
-            overflow: hidden;
-        }
-        .swatch {
-            display: inline-block;
-            width: 12px;
-            height: 2px;
-            vertical-align: middle;
-            margin-right: 4px;
-        }
-        /* A dash in each loan's colour, as the loans' lines are drawn in theirs, shorter when there are more than two. */
-        .lock-swatches {
-            display: inline-flex;
-            gap: 2px;
-            margin-right: 4px;
-            vertical-align: middle;
-        }
-        .lock-swatch {
-            height: 3px;
-            margin-right: 0;
-        }
-        .lock-swatches.many .lock-swatch {
-            width: 6px;
-        }
-        /* Dashed like the ECB's line, 4 on and 3 off, ending on a dash. */
-        .ecb-swatch {
-            width: 11px;
-            background: repeating-linear-gradient(to right, var(--euribor-card-ecb) 0 4px, transparent 4px 7px);
-        }
-        .dot {
-            display: inline-block;
-            flex: none;
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            margin-right: 6px;
-        }
-        .tiles {
-            display: grid;
-            gap: 10px;
-            flex: none;
-        }
-        .tile {
-            min-width: 0;
-            padding: 10px 12px;
-            border-radius: 12px;
-            border: 1px solid var(--divider-color);
-        }
-        .tile-name {
-            font-size: 13px;
-            color: var(--secondary-text-color);
-        }
-        .tile-rate {
-            font-size: 24px;
-            font-weight: 600;
-            margin: 1px 0;
-        }
-        .tile-line {
-            font-size: 12px;
-            line-height: 1.55;
-            color: var(--secondary-text-color);
-        }
-        .tile-line b {
-            font-weight: 600;
-        }
-        .loans {
-            flex: none;
-            margin-top: 8px;
-            padding-top: 6px;
-            border-top: 1px solid var(--divider-color);
-        }
-        .loan-row {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto auto;
-            gap: 10px;
-            align-items: baseline;
-            font-size: 13px;
-            line-height: 24px;
-        }
-        .loan-head {
-            font-size: 11px;
-            line-height: 16px;
-            color: var(--secondary-text-color);
-        }
-        .loan-head span:not(:first-child),
-        .loan-now,
-        .loan-next {
-            text-align: right;
-        }
-        .loan-name {
-            display: flex;
-            align-items: center;
-            min-width: 0;
-        }
-        .loan-now {
-            font-weight: 600;
-        }
-        .loan-next {
-            font-size: 12px;
-            color: var(--secondary-text-color);
-            white-space: nowrap;
-        }
-        .loan-next b {
-            color: var(--primary-text-color);
-            font-weight: 600;
-        }
-    `;
 }
 
 if (!customElements.get("euribor-card")) {
