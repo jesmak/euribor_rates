@@ -1,4 +1,4 @@
-import type { ActionConfig, LovelaceCardConfig } from "./hass";
+import type { LovelaceCardConfig } from "./hass";
 import type { RangeKey } from "./series";
 
 /** `full` is the whole card, `line` the rate on one row that opens the whole card. */
@@ -14,13 +14,7 @@ export const ECB_MODES: EcbMode[] = ["steps", "markers", "none"];
 /** The chart's height in a sections view's rows. */
 export const CHART_ROWS = { least: 2, most: 8, preferred: 3 };
 
-export interface ActionsConfig {
-    tap_action?: ActionConfig;
-    hold_action?: ActionConfig;
-    double_tap_action?: ActionConfig;
-}
-
-export interface EuriborCardConfig extends LovelaceCardConfig, ActionsConfig {
+export interface EuriborCardConfig extends LovelaceCardConfig {
     /** A maturity's rate sensor. */
     entity: string;
     layout?: Layout;

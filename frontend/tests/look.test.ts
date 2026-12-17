@@ -175,3 +175,134 @@ describe("placeDialog", () => {
         expect(place({ left: 100, top: 700, width: 400, height: 56 }, 300)).toEqual(["100px", "456px", "400px"]);
     });
 });
+
+describe("messages", () => {
+    function drawn(template: ReturnType<typeof look.problem>) {
+        const host = document.createElement("div");
+        render(template, host);
+        return host;
+    }
+    const classes = (host: HTMLElement) => [...host.querySelector(".look-message")!.classList];
+
+    it("has a problem in the middle and an empty card's text at the top left", () => {
+        expect(classes(drawn(look.problem("unavailable", "Not available")))).toEqual(["look-message", "look-middle"]);
+        expect(classes(drawn(look.problem("setup", "Select", { beside: true })))).toEqual(["look-message", "look-middle", "look-beside"]);
+        expect(classes(drawn(look.nothingToShow("mdi:bus-clock", "Nothing")))).toEqual(["look-message"]);
+        expect(classes(drawn(look.nothingToShow("mdi:chart-line", "No data", { middle: true })))).toEqual(["look-message", "look-middle"]);
+    });
+
+    it("has the IDs behind a button only when there are some", () => {
+        expect(drawn(look.problem("missing", "Not found")).querySelector("button")).toBeNull();
+        const host = drawn(look.problem("missing", "Not found", { ids: ["sensor.one", "sensor.two"] }));
+        expect(host.querySelector(".look-message-words")!.textContent).toBe("Not found");
+        expect(host.querySelector("button")!.getAttribute("aria-label")).toBe("sensor.one, sensor.two");
+        expect([...host.querySelectorAll(".look-ids > div")].map((each) => each.textContent)).toEqual(["sensor.one", "sensor.two"]);
+    });
+
+    describe("the IDs' popup", () => {
+        function popup() {
+            const host = drawn(look.idsInfo(["sensor.one"]));
+            const button = host.querySelector("button")!;
+            const box = host.querySelector<HTMLElement>(".look-ids")!;
+            let open = false;
+            // The tests' DOM has no popovers.
+            box.togglePopover = ((force: boolean) => {
+                if (open !== force) {
+                    open = force;
+                    box.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: force ? "open" : "closed" }));
+                }
+                return open;
+            }) as typeof box.togglePopover;
+            const point = (type: string, pointerType = "mouse") => button.dispatchEvent(Object.assign(new Event(type), { pointerType }));
+            return { button, box, point, isOpen: () => open };
+        }
+
+        it("is open while the pointer is on the button", () => {
+            const { point, isOpen } = popup();
+            point("pointerenter");
+            expect(isOpen()).toBe(true);
+            point("pointerleave");
+            expect(isOpen()).toBe(false);
+        });
+
+        it("stays once clicked, and goes with the next click", () => {
+            const { button, point, isOpen } = popup();
+            point("pointerenter");
+            button.click();
+            point("pointerleave");
+            expect(isOpen()).toBe(true);
+            button.click();
+            expect(isOpen()).toBe(false);
+        });
+
+        it("opens by a tap, not by the finger's touch", () => {
+            const { button, point, isOpen } = popup();
+            point("pointerenter", "touch");
+            expect(isOpen()).toBe(false);
+            button.click();
+            point("pointerleave", "touch");
+            expect(isOpen()).toBe(true);
+        });
+
+        it("goes when the page scrolls or the browser closes it, and is then no longer pinned", () => {
+            const { button, box, isOpen } = popup();
+            button.click();
+            window.dispatchEvent(new Event("scroll"));
+            expect(isOpen()).toBe(false);
+            expect(button.classList.contains("look-pinned")).toBe(false);
+            button.click();
+            box.togglePopover(false);
+            expect(button.classList.contains("look-pinned")).toBe(false);
+        });
+    });
+});
+
+describe("segments", () => {
+    const choices = [
+        { value: "day", name: "Day", icon: "mdi:calendar-today" },
+        { value: "year", name: "Whole year", icon: "mdi:calendar", count: "12", warns: true },
+    ];
+
+    /** A control as wide as given, with its names and counts measured as 6 px a letter. */
+    function control(width: number, chosen = "day", pick: (value: string) => void = () => {}) {
+        const host = document.createElement("div");
+        render(look.segments(choices, chosen, pick), host);
+        const row = host.querySelector<HTMLElement>(".look-segments")!;
+        Object.defineProperty(row, "clientWidth", { value: width, configurable: true });
+        for (const name of host.querySelectorAll(".look-segment-name")) {
+            Object.defineProperty(name, "scrollWidth", { value: name.textContent!.length * 6 });
+        }
+        for (const count of host.querySelectorAll(".look-segment-count")) {
+            Object.defineProperty(count, "offsetWidth", { value: count.textContent!.length * 6 });
+        }
+        look.fitSegments(host);
+        return { host, row, shown: () => row.className, all: [...host.querySelectorAll<HTMLElement>(".look-segment")] };
+    }
+
+    it("marks the chosen one and picks another", () => {
+        const picked: string[] = [];
+        const { all } = control(400, "day", (value) => picked.push(value));
+        expect(all.map((each) => each.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+        expect(all.map((each) => each.getAttribute("aria-label"))).toEqual(["Day", "Whole year 12"]);
+        all[1].click();
+        expect(picked).toEqual(["year"]);
+    });
+
+    // The widest is "Whole year" and its count: 60 * 1.04 + 12 + 4 = 78.4 px, 98.4 with the icon, and 12 of padding.
+    it("shows icons and names while both fit, then names, then icons with the names as tooltips", () => {
+        expect(control(221).shown()).toBe("look-segments");
+        expect(control(220).shown()).toBe("look-segments look-names");
+        expect(control(181).shown()).toBe("look-segments look-names");
+        const narrow = control(180);
+        expect(narrow.shown()).toBe("look-segments look-icons");
+        expect(narrow.all.map((each) => each.title)).toEqual(["Day", "Whole year"]);
+    });
+
+    it("goes back to the names when there is room again, without a render", () => {
+        const { host, row, shown, all } = control(180);
+        Object.defineProperty(row, "clientWidth", { value: 400 });
+        look.fitSegments(host);
+        expect(shown()).toBe("look-segments");
+        expect(all[0].title).toBe("");
+    });
+});

@@ -9,7 +9,11 @@
         "days": "{days} pv",
         "locked_line": "Euribor {rate} + {margin}",
         "no_entity": "Valitse euriborin korkojakso kortin asetuksista",
-        "unavailable": "Korot eivät ole saatavilla",
+        "not_found": "Anturia ei löydy",
+        "wrong_entity": "Valittu anturi ei ole euriborin korkojakso",
+        "unavailable": "Korot eivät ole juuri nyt saatavilla",
+        "no_history": "Ei tietoja",
+        "history_failed": "Historia ei ole juuri nyt saatavilla",
         "range": "Aikaväli",
         "ecb_legend": "EKP:n talletuskorko",
         "ecb_short": "EKP",
@@ -72,10 +76,6 @@
         "range": "Aikaväli",
         "range_helper": "Oletuksena näytettävä aikaväli",
         "chart_rows": "Kaavion korkeus riveinä",
-        "chart_rows_helper": "Riveillä tarkoitetaan osiot-näkymän rivejä",
-        "interactions": "Toiminnot",
-        "tap_action": "Napautus",
-        "hold_action": "Pitkä painallus",
-        "double_tap_action": "Kaksoisnapautus"
+        "chart_rows_helper": "Riveillä tarkoitetaan osiot-näkymän rivejä"
     }
 }

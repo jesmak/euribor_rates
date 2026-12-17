@@ -8,8 +8,12 @@
         "pending_long": "waiting for the reset day's rate",
         "days": "{days} d",
         "locked_line": "Euribor {rate} + {margin}",
-        "no_entity": "Choose a Euribor maturity in the card's settings",
-        "unavailable": "The rates aren't available",
+        "no_entity": "Select a Euribor maturity in the card's settings",
+        "not_found": "Sensor not found",
+        "wrong_entity": "The selected sensor is not a Euribor maturity",
+        "unavailable": "The rates are not available right now",
+        "no_history": "No data",
+        "history_failed": "The history is not available right now",
         "range": "Range",
         "ecb_legend": "ECB deposit rate",
         "ecb_short": "ECB",
@@ -72,10 +76,6 @@
         "range": "Range",
         "range_helper": "The range shown by default",
         "chart_rows": "Height of the chart, in rows",
-        "chart_rows_helper": "Rows mean the rows of a sections view",
-        "interactions": "Interactions",
-        "tap_action": "Tap",
-        "hold_action": "Hold",
-        "double_tap_action": "Double tap"
+        "chart_rows_helper": "Rows mean the rows of a sections view"
     }
 }

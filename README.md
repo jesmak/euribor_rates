@@ -37,6 +37,7 @@ that follow it and the ECB's rate. It is added to your dashboards' resources by 
 2. Open it and choose Install
 3. Restart Home Assistant
 4. Add the integration in Settings › Devices & services, and choose a maturity
+5. Refresh your browser to make the Euribor card usable and visible in the card picker
 
 ### Manual
 
@@ -45,6 +46,7 @@ that follow it and the ECB's rate. It is added to your dashboards' resources by 
    folder
 3. Restart Home Assistant
 4. Add the integration in Settings › Devices & services, and choose a maturity
+5. Refresh your browser to make the Euribor card usable and visible in the card picker
 
 ## Settings
 
@@ -192,28 +194,25 @@ sensor.
 The card has a visual editor. Add **Euribor** from the card picker and choose the maturity. The options can also be
 written by hand.
 
-| Name                | Type    | Description                                                                                                                                                                                                   | Default     |
-| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `type`              | string  | `custom:euribor-card`                                                                                                                                                                                         | required    |
-| `entity`            | string  | A maturity's rate sensor, such as `sensor.euribor_12_months`                                                                                                                                                  | required    |
-| `layout`            | string  | `full`, or `line` for [one row](#the-line)                                                                                                                                                                    | `full`      |
-| `title`             | string  | The card's title. Left out, it is the name of the maturity. A space hides it                                                                                                                                  |             |
-| `icon`              | string  | An icon before the title, such as `mdi:percent-outline`                                                                                                                                                       |             |
-| `loans`             | list    | The loans shown, as their rate sensors in the order they show. Left out, every loan that follows the maturity shows, by name. An empty list `[]` shows none. A loan that follows another maturity is left out | all         |
-| `loans_on_chart`    | string  | The Euribor each of the loans' resets locked. `lines` draws it as a line to the next reset, `markers` as a circle on the day it was locked, `none` leaves it out                                              | `lines`     |
-| `ecb`               | string  | The ECB's rate, once it is added to the integration. `steps` draws it as a step line, `markers` marks its changes on the axis, `none` leaves it out                                                           | `steps`     |
-| `show_ranges`       | boolean | Whether the range buttons show, with the change over the range                                                                                                                                                | `true`      |
-| `range`             | string  | The range shown first, or always when the range buttons are hidden, as `1m`, `1y`, `2y`, `3y`, `5y` or `all`. When the history doesn't reach that far, the whole history shows                                | `1y`        |
-| `chart_rows`        | number  | The height of the chart in a sections view's rows, from 2 to 8                                                                                                                                                | `3`         |
-| `tap_action`        | action  | What a tap on the rate or a loan does, as a [Home Assistant action](https://www.home-assistant.io/dashboards/actions/). By default it opens the sensor                                                        | `more-info` |
-| `hold_action`       | action  | The same for a hold                                                                                                                                                                                           |             |
-| `double_tap_action` | action  | The same for a double tap                                                                                                                                                                                     |             |
+| Name             | Type    | Description                                                                                                                                                                                                   | Default  |
+| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `type`           | string  | `custom:euribor-card`                                                                                                                                                                                         | required |
+| `entity`         | string  | A maturity's rate sensor, such as `sensor.euribor_12_months`                                                                                                                                                  | required |
+| `layout`         | string  | `full`, or `line` for [one row](#the-line)                                                                                                                                                                    | `full`   |
+| `title`          | string  | The card's title. Left out, it is the name of the maturity. A space hides it                                                                                                                                  |          |
+| `icon`           | string  | An icon before the title, such as `mdi:percent-outline`                                                                                                                                                       |          |
+| `loans`          | list    | The loans shown, as their rate sensors in the order they show. Left out, every loan that follows the maturity shows, by name. An empty list `[]` shows none. A loan that follows another maturity is left out | all      |
+| `loans_on_chart` | string  | The Euribor each of the loans' resets locked. `lines` draws it as a line to the next reset, `markers` as a circle on the day it was locked, `none` leaves it out                                              | `lines`  |
+| `ecb`            | string  | The ECB's rate, once it is added to the integration. `steps` draws it as a step line, `markers` marks its changes on the axis, `none` leaves it out                                                           | `steps`  |
+| `show_ranges`    | boolean | Whether the range buttons show, with the change over the range                                                                                                                                                | `true`   |
+| `range`          | string  | The range shown first, or always when the range buttons are hidden, as `1m`, `1y`, `2y`, `3y`, `5y` or `all`. When the history doesn't reach that far, the whole history shows                                | `1y`     |
+| `chart_rows`     | number  | The height of the chart in a sections view's rows, from 2 to 8                                                                                                                                                | `3`      |
 
 ### What it shows
 
 The newest rate and the day it is for are at the top. One or two loans are tiles above the chart, and three or more are
 rows under it. Each shows the loan's rate, how much it would change at the newest Euribor and to what, and the day of its
-next reset. Tapping the rate or a loan opens its sensor, unless the actions say otherwise.
+next reset. Tapping the rate or a loan opens its sensor.
 
 Each loan has a colour, the same in its tile or row and on the chart. The Euribor each of its resets locked is drawn
 from the loan's start date on, worked out by the integration from Banco de España's whole history, so it reaches back
@@ -242,8 +241,8 @@ chart included. The title and the icon are the row's own, and the other options 
 The card's height follows from its options and the number of loans it shows, never from its width, and is always whole
 rows of a sections view. It is 6 rows without loans, 7 with one or two, 8 with three or four and 9 with five.
 `chart_rows` changes the chart's part of 3. With `show_ranges: false` the card is a row lower, or the chart takes the
-buttons' room when that isn't enough for a whole row. The line is one row. In a sections view the card is the section's
-full width.
+buttons' room when that isn't enough for a whole row. The line is one row. In a sections view the card is always
+one section wide.
 
 The colours come from the theme. The loans' colours can be changed with `--euribor-card-loan-1` to
 `--euribor-card-loan-5`, the rate's with `--euribor-card-rate` and the ECB's with `--euribor-card-ecb`.

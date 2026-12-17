@@ -1,13 +1,13 @@
 /**
- * The card's visual editor, in the order the card is read: the layout, the header, the maturity and its loans, the chart,
- * and what a tap does. Home Assistant provides ha-form and the selectors.
+ * The card's visual editor, in the order the card is read: the layout, the header, the maturity and its loans, and the
+ * chart. Home Assistant provides ha-form and the selectors.
  */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
 import { rateSensors, sources } from "./data";
-import { Typing, dropdown, helperOf, interactionsSection, layoutField, typedOnly } from "./editor-parts";
+import { Typing, dropdown, helperOf, layoutField, typedOnly } from "./editor-parts";
 import { languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
 import { translate } from "./localize/localize";
@@ -84,7 +84,6 @@ export class EuriborCardEditor extends LitElement {
                 },
             },
             { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
-            interactionsSection(),
         ];
     }
 

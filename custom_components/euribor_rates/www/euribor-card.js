@@ -632,61 +632,6 @@ var i6 = e5(class extends i5 {
   }
 });
 
-// src/actions.ts
-var HOLD_MS = 500;
-var DOUBLE_TAP_MS = 250;
-function hasAction(action) {
-  return action !== void 0 && action.action !== "none";
-}
-function isTappable(config) {
-  return config.tap_action === void 0 || hasAction(config.tap_action) || hasAction(config.hold_action) || hasAction(config.double_tap_action);
-}
-var GestureDetector = class {
-  constructor(config, fire) {
-    this.config = config;
-    this.fire = fire;
-    this.held = false;
-  }
-  pointerDown(event) {
-    this.held = false;
-    clearTimeout(this.holdTimer);
-    if (event.button === 0 && hasAction(this.config()?.hold_action)) {
-      this.holdTimer = setTimeout(() => {
-        this.held = true;
-        this.fire("hold");
-      }, HOLD_MS);
-    }
-  }
-  pointerUp() {
-    clearTimeout(this.holdTimer);
-  }
-  click() {
-    if (this.held) {
-      this.held = false;
-      return;
-    }
-    if (!hasAction(this.config()?.double_tap_action)) {
-      this.fire("tap");
-      return;
-    }
-    if (this.tapTimer !== void 0) {
-      clearTimeout(this.tapTimer);
-      this.tapTimer = void 0;
-      this.fire("double_tap");
-      return;
-    }
-    this.tapTimer = setTimeout(() => {
-      this.tapTimer = void 0;
-      this.fire("tap");
-    }, DOUBLE_TAP_MS);
-  }
-  dispose() {
-    clearTimeout(this.holdTimer);
-    clearTimeout(this.tapTimer);
-    this.tapTimer = void 0;
-  }
-};
-
 // src/series.ts
 function points(rows, timeZone) {
   const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
@@ -973,10 +918,14 @@ function rateSensors(hass) {
     (state) => !!state && platformOf(hass, state.entity_id) === PLATFORM && "latest_rate" in state.attributes
   ).map((state) => state.entity_id).sort();
 }
+function isOther(hass, entity) {
+  const attributes = hass.states[entity]?.attributes ?? {};
+  return platformOf(hass, entity) !== PLATFORM || !!hass.entities?.[entity]?.translation_key || "margin" in attributes || "effective_date" in attributes;
+}
 function sources(hass, entity, chosen) {
   const rate = hass.states[entity];
   const maturity = rate?.attributes.maturity;
-  if (!rate || typeof maturity !== "string") {
+  if (!rate || typeof maturity !== "string" || !("latest_rate" in rate.attributes)) {
     return void 0;
   }
   const siblings = (id) => {
@@ -1048,10 +997,10 @@ function day(value) {
 }
 
 // src/editor-parts.ts
-function helperOf(text, name) {
+function helperOf(text, name, title = "") {
   const key = `editor.${name}_helper`;
   const helper = text(key);
-  return helper === key ? void 0 : helper;
+  return helper === key ? void 0 : helper.replace("{title}", () => title);
 }
 function dropdown(name, values, text) {
   return {
@@ -1062,18 +1011,6 @@ function dropdown(name, values, text) {
 }
 function layoutField(layouts, text) {
   return dropdown("layout", layouts, text);
-}
-function interactionsSection() {
-  return {
-    type: "expandable",
-    name: "interactions",
-    flatten: true,
-    schema: [
-      { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
-      { name: "hold_action", selector: { ui_action: { default_action: "none" } } },
-      { name: "double_tap_action", selector: { ui_action: { default_action: "none" } } }
-    ]
-  };
 }
 var TYPING_MS = 350;
 function typedOnly(after, before, texts) {
@@ -1113,8 +1050,12 @@ var en_default = {
     pending_long: "waiting for the reset day's rate",
     days: "{days} d",
     locked_line: "Euribor {rate} + {margin}",
-    no_entity: "Choose a Euribor maturity in the card's settings",
-    unavailable: "The rates aren't available",
+    no_entity: "Select a Euribor maturity in the card's settings",
+    not_found: "Sensor not found",
+    wrong_entity: "The selected sensor is not a Euribor maturity",
+    unavailable: "The rates are not available right now",
+    no_history: "No data",
+    history_failed: "The history is not available right now",
     range: "Range",
     ecb_legend: "ECB deposit rate",
     ecb_short: "ECB",
@@ -1177,11 +1118,7 @@ var en_default = {
     range: "Range",
     range_helper: "The range shown by default",
     chart_rows: "Height of the chart, in rows",
-    chart_rows_helper: "Rows mean the rows of a sections view",
-    interactions: "Interactions",
-    tap_action: "Tap",
-    hold_action: "Hold",
-    double_tap_action: "Double tap"
+    chart_rows_helper: "Rows mean the rows of a sections view"
   }
 };
 
@@ -1197,7 +1134,11 @@ var fi_default = {
     days: "{days} pv",
     locked_line: "Euribor {rate} + {margin}",
     no_entity: "Valitse euriborin korkojakso kortin asetuksista",
-    unavailable: "Korot eiv\xE4t ole saatavilla",
+    not_found: "Anturia ei l\xF6ydy",
+    wrong_entity: "Valittu anturi ei ole euriborin korkojakso",
+    unavailable: "Korot eiv\xE4t ole juuri nyt saatavilla",
+    no_history: "Ei tietoja",
+    history_failed: "Historia ei ole juuri nyt saatavilla",
     range: "Aikav\xE4li",
     ecb_legend: "EKP:n talletuskorko",
     ecb_short: "EKP",
@@ -1260,11 +1201,7 @@ var fi_default = {
     range: "Aikav\xE4li",
     range_helper: "Oletuksena n\xE4ytett\xE4v\xE4 aikav\xE4li",
     chart_rows: "Kaavion korkeus rivein\xE4",
-    chart_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4",
-    interactions: "Toiminnot",
-    tap_action: "Napautus",
-    hold_action: "Pitk\xE4 painallus",
-    double_tap_action: "Kaksoisnapautus"
+    chart_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4"
   }
 };
 
@@ -1442,8 +1379,7 @@ var EuriborCardEditor = class extends i4 {
           select: { mode: "dropdown", options: RANGES.map(({ key }) => ({ value: key, label: text(`ranges.${key}`) })) }
         }
       },
-      { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
-      interactionsSection()
+      { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } }
     ];
   }
   valueChanged(event) {
@@ -1801,6 +1737,208 @@ var lookTip = /* @__PURE__ */ (() => i`
         display: none;
     }
 `)();
+var PROBLEM_ICONS = {
+  /** Nothing has been chosen in the card's settings yet. */
+  setup: "mdi:cog-outline",
+  /** What is chosen doesn't exist, or the card can't draw it. */
+  missing: "mdi:help-circle-outline",
+  /** It exists, but has no data right now. */
+  unavailable: "mdi:cloud-off-outline"
+};
+var IDS_GAP_PX = 6;
+var IDS_EDGE_PX = 8;
+var lookMessage = /* @__PURE__ */ (() => i`
+    .look-message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+
+    .look-message > ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-message-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .look-header + .look-message:not(.look-middle) {
+        margin-top: 8px;
+    }
+
+    .look-message.look-middle {
+        flex: 1 1 auto;
+        box-sizing: border-box;
+        justify-content: center;
+        text-align: center;
+    }
+
+    .look-message.look-middle:not(.look-beside) {
+        flex-direction: column;
+        gap: 6px;
+        --mdc-icon-size: 24px;
+    }
+
+    .look-plot > .look-message.look-middle {
+        position: absolute;
+        inset: 0;
+        padding: 0 12px;
+    }
+
+    /* Beside its icon the text has one line, and the button after it stays whole. */
+    .look-message.look-beside .look-message-text {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .look-message.look-beside .look-message-words {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* A 24 px target that leaves the line 18 px high. */
+    .look-ids-button {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        margin: -3px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        vertical-align: middle;
+        line-height: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-ids-button ha-icon {
+        display: flex;
+    }
+
+    .look-ids-button.look-pinned {
+        background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+    }
+
+    .look-ids-button:focus-visible {
+        outline: 2px solid var(--primary-color);
+    }
+
+    @media (hover: hover) {
+        .look-ids-button:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+        }
+    }
+
+    /* The tooltip's box, in the top layer, where no card clips it. */
+    .look-ids {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        text-align: start;
+        overflow-wrap: anywhere;
+        user-select: text;
+    }
+`)();
+var shownIds;
+function hideIds() {
+  shownIds?.togglePopover(false);
+}
+function showIds(button) {
+  const popup = button.nextElementSibling;
+  popup.togglePopover(true);
+  const at = button.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const left = Math.min(at.left + at.width / 2 - width / 2, window.innerWidth - width - IDS_EDGE_PX);
+  const above = at.top - IDS_GAP_PX - height;
+  popup.style.left = `${Math.max(left, IDS_EDGE_PX)}px`;
+  popup.style.top = `${above >= IDS_EDGE_PX ? above : at.bottom + IDS_GAP_PX}px`;
+  shownIds = popup;
+  window.addEventListener("scroll", hideIds, true);
+}
+function enterIds(event) {
+  const button = event.currentTarget;
+  button.popoverTargetElement = button.nextElementSibling;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) showIds(button);
+}
+function leaveIds(event) {
+  const button = event.currentTarget;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) {
+    button.nextElementSibling.togglePopover(false);
+  }
+}
+function pinIds(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  if (button.classList.toggle("look-pinned")) showIds(button);
+  else button.nextElementSibling.togglePopover(false);
+}
+function closingIds(event) {
+  if (event.newState !== "closed") return;
+  const popup = event.currentTarget;
+  popup.previousElementSibling?.classList.remove("look-pinned");
+  if (shownIds === popup) {
+    shownIds = void 0;
+    window.removeEventListener("scroll", hideIds, true);
+  }
+}
+function idsInfo(ids) {
+  return b2`<button
+            class="look-ids-button"
+            type="button"
+            aria-label=${ids.join(", ")}
+            @pointerenter=${enterIds}
+            @pointerleave=${leaveIds}
+            @click=${pinIds}
+        >
+            <ha-icon icon="mdi:information-outline"></ha-icon>
+        </button>
+        <div class="look-ids" popover="auto" @beforetoggle=${closingIds} @click=${(event) => event.stopPropagation()}>
+            ${ids.map((id) => b2`<div>${id}</div>`)}
+        </div>`;
+}
+function message(classes, icon, text, ids) {
+  return b2`<div class="look-message ${classes}">
+        <ha-icon icon=${icon}></ha-icon>
+        <div class="look-message-text">
+            <span class="look-message-words" title=${classes.includes("look-beside") ? text : A}>${text}</span>
+            ${ids.length ? idsInfo(ids) : A}
+        </div>
+    </div>`;
+}
+function problem(kind, text, { ids = [], beside = false } = {}) {
+  return message(beside ? "look-middle look-beside" : "look-middle", PROBLEM_ICONS[kind], text, ids);
+}
+function nothingToShow(icon, text, { middle = false, beside = false } = {}) {
+  return message(`${middle ? "look-middle" : ""} ${middle && beside ? "look-beside" : ""}`.trim(), icon, text, []);
+}
 var DIALOG_MIN_PX = 320;
 var DIALOG_EDGE_PX = 8;
 var lookDialog = /* @__PURE__ */ (() => i`
@@ -1810,6 +1948,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
         margin: 0;
         box-sizing: border-box;
         flex-direction: column;
+        /* The browser's own limit leaves a dialog narrower than its card in a narrow window. */
+        max-width: none;
         max-height: min(70vh, 480px);
         border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
         border-radius: var(--ha-card-border-radius, 12px);
@@ -1832,6 +1972,31 @@ var lookDialog = /* @__PURE__ */ (() => i`
         background: rgba(0, 0, 0, 0.2);
     }
 
+    /* A dialog over a whole card dims that card alone. The backdrop stays, clear, as it takes the clicks beside it. */
+    .look-dims {
+        position: relative;
+    }
+
+    .look-dims dialog::backdrop {
+        background: none;
+    }
+
+    .look-dims:has(dialog:modal)::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+        border-radius: inherit;
+        background: rgba(0, 0, 0, 0.6);
+        animation: look-dim-in var(--ha-animation-duration-normal, 250ms) ease;
+    }
+
+    @keyframes look-dim-in {
+        from {
+            opacity: 0;
+        }
+    }
+
     @keyframes look-dialog-in {
         from {
             opacity: 0;
@@ -1840,7 +2005,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .look-dialog {
+        .look-dialog,
+        .look-dims:has(dialog:modal)::after {
             animation: none;
         }
     }
@@ -2004,6 +2170,7 @@ var styles = [
   lookPills,
   lookPlot,
   lookTip,
+  lookMessage,
   lookLine,
   lookDialog,
   sideScrollStyles,
@@ -2367,18 +2534,6 @@ var styles = [
             gap: 12px;
         }
 
-        .message {
-            position: absolute;
-            inset: 0;
-            display: grid;
-            place-content: center;
-            padding: var(--pad);
-            text-align: center;
-            font-size: 13px;
-            line-height: 18px;
-            color: var(--secondary-text-color);
-        }
-
         /* ---- The line and the whole card over it ---- */
 
         .look-line:focus-visible {
@@ -2397,7 +2552,6 @@ var styles = [
         /* As wide as the card and as high as the window lets it be. */
         .look-dialog {
             padding: 0;
-            max-width: none;
             max-height: calc(100dvh - 16px);
             overflow: auto;
         }
@@ -2419,7 +2573,7 @@ var styles = [
             }
             .tile[role="button"]:hover,
             .loan[role="button"]:hover::after,
-            .look-line:hover {
+            .look-line[role="button"]:hover {
                 background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
             }
             .reading[role="button"]:hover {
@@ -2444,10 +2598,6 @@ var EuriborCard = class extends i4 {
     /** The number of loans last found, which the height keeps while the sensors are unavailable. */
     this.loanCount = 0;
     this.drawnAt = 0;
-    this.gestures = new GestureDetector(
-      () => this.config,
-      (gesture) => this.act(gesture)
-    );
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
     this.pointAt = (event) => {
       const { input, scale: drawn } = this;
@@ -2552,10 +2702,10 @@ var EuriborCard = class extends i4 {
   getCardSize() {
     return Math.ceil(heightOf(this.rows()) / 50);
   }
-  /** The rows follow from the configuration and the loans, so a sections view's layout tab can't change them. */
+  /** One section at the most. The rows follow from the configuration and the loans, so a sections view's layout tab can't change them. */
   getGridOptions() {
     const rows = this.rows();
-    return { columns: 12, min_columns: 12, rows, min_rows: rows, max_rows: rows };
+    return { columns: 12, min_columns: 12, max_columns: 12, rows, min_rows: rows, max_rows: rows };
   }
   rows() {
     return rowsOf(this.config ?? {}, this.loanCount);
@@ -2571,8 +2721,8 @@ var EuriborCard = class extends i4 {
     super.disconnectedCallback();
     this.resizes?.disconnect();
     this.observed = void 0;
-    this.gestures.dispose();
     this.stopFollowing();
+    this.renderRoot.querySelector("dialog[open]")?.close();
   }
   /** Home Assistant hands over a new `hass` at every change of any state, and few of them are the integration's. */
   shouldUpdate(changed) {
@@ -2592,6 +2742,10 @@ var EuriborCard = class extends i4 {
     this.drawnAt = Date.now();
     this.found = this.hass && this.config?.entity ? sources(this.hass, this.config.entity, this.isLine() ? [] : this.config.loans) : void 0;
     this.loanCount = this.found?.loans.length ?? this.loanCount;
+    if (this.found) {
+      this.statistics = this.statistics?.history === this.found.history ? this.statistics : void 0;
+      this.failed = this.failed?.history === this.found.history ? this.failed : void 0;
+    }
     this.input = this.found && this.chartInput(this.found);
     this.scale = this.input && scale(this.input);
   }
@@ -2640,11 +2794,7 @@ var EuriborCard = class extends i4 {
     }
     const found = this.found;
     if (!found) {
-      return this.card(
-        b2`<div class="card">
-                    <div class="message">${this.text(this.config.entity ? "card.unavailable" : "card.no_entity")}</div>
-                </div>`
-      );
+      return this.isLine() ? b2`<ha-card class="look-line">${this.reason(true)}</ha-card>` : this.card(b2`<div class="card">${this.ownHeader()} ${this.reason(false)}</div>`);
     }
     if (this.isLine()) {
       return b2`${this.card(this.line(found))}
@@ -2665,6 +2815,27 @@ var EuriborCard = class extends i4 {
   }
   card(content) {
     return b2`<ha-card style="height: ${heightOf(this.rows())}px">${content}</ha-card>`;
+  }
+  /** Why there is no rate to show. */
+  reason(beside) {
+    const { entity } = this.config;
+    const hass = this.hass;
+    if (!entity) {
+      return problem("setup", this.text("card.no_entity"), { beside });
+    }
+    if (!hass.states[entity]) {
+      return problem("missing", this.text("card.not_found"), { ids: [entity], beside });
+    }
+    return isOther(hass, entity) ? problem("missing", this.text("card.wrong_entity"), { ids: [entity], beside }) : problem("unavailable", this.text("card.unavailable"), { beside });
+  }
+  /** The header over a problem, with only the icon and the title that the configuration itself has. */
+  ownHeader() {
+    const title = this.config?.title?.trim();
+    const icon = this.config?.icon?.trim();
+    return title || icon ? b2`<div class="look-header">
+                  ${icon ? b2`<div class="look-disc"><ha-icon .icon=${icon}></ha-icon></div>` : A}
+                  ${title ? b2`<span class="look-title" title=${title}>${title}</span>` : A}
+              </div>` : A;
   }
   header(found) {
     const title = this.heading(found);
@@ -2751,46 +2922,23 @@ var EuriborCard = class extends i4 {
     const days = Math.round((Date.parse(loan.nextReset) - Date.parse(this.today())) / 864e5);
     return `${formatFullDay(this.hass, loan.nextReset)} \xB7 ${this.text("card.days", { days: String(days) })}`;
   }
-  /** A part that stands for a sensor, which a tap, a hold or a double tap acts on. */
+  /** A part that stands for a sensor, which a tap opens. */
   tappable(entity, classes, content) {
-    if (!isTappable(this.config ?? {})) {
-      return b2`<div class=${classes}>${content}</div>`;
-    }
+    const open = () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: entity }, bubbles: true, composed: true }));
     return b2`<div
             class=${classes}
             role="button"
             tabindex="0"
-            @pointerdown=${(event) => {
-      this.tapped = entity;
-      this.gestures.pointerDown(event);
-    }}
-            @pointerup=${() => this.gestures.pointerUp()}
-            @pointercancel=${() => this.gestures.pointerUp()}
-            @pointerleave=${() => this.gestures.pointerUp()}
-            @click=${() => {
-      this.tapped = entity;
-      this.gestures.click();
-    }}
+            @click=${open}
             @keydown=${(event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        this.tapped = entity;
-        this.gestures.click();
+        open();
       }
     }}
         >
             ${content}
         </div>`;
-  }
-  act(gesture) {
-    const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-    this.dispatchEvent(
-      new CustomEvent("hass-action", {
-        detail: { config: { entity: this.tapped, tap_action, hold_action, double_tap_action }, action: gesture },
-        bubbles: true,
-        composed: true
-      })
-    );
   }
   // ---- The chart ----
   /** The ranges, with the change over the one shown. The row holds its place while the history loads. */
@@ -2821,6 +2969,7 @@ var EuriborCard = class extends i4 {
   }
   chart(found) {
     const { input, scale: drawn } = this;
+    const empty = this.noChart(found);
     const point = input && this.hover ? input.rates.find((rate) => rate.day === this.hover) : void 0;
     return b2`<div class="chart">
             <div
@@ -2839,13 +2988,23 @@ var EuriborCard = class extends i4 {
                 @blur=${() => this.hover = void 0}
             >
                 ${i6([input, this.hass?.locale, this.hass?.language], () => input && drawn ? plot(input, drawn, this.chartTexts()) : A)}
-                ${input && drawn && point ? pointer(input, drawn, point) : A} ${this.legend(found)}
+                ${input && drawn && point ? pointer(input, drawn, point) : A} ${empty === A ? this.legend(found) : empty}
             </div>
             <div class="axis">
                 ${i6([input, this.hass?.locale, this.hass?.language], () => input && drawn ? axis(drawn, input.width, this.chartTexts()) : A)}
             </div>
             ${input && drawn && point ? this.tip(found, input, drawn, point) : A}
         </div>`;
+  }
+  /** Why the chart has no line, once the history has been read or has failed to be. */
+  noChart(found) {
+    if (this.input) {
+      return A;
+    }
+    if (this.failed) {
+      return nothingToShow("mdi:cloud-off-outline", this.text("card.history_failed"), { middle: true });
+    }
+    return !found.history || this.statistics && this.size.width ? nothingToShow("mdi:chart-line", this.text("card.no_history"), { middle: true }) : A;
   }
   chartTexts() {
     return {
@@ -3004,6 +3163,7 @@ var EuriborCard = class extends i4 {
       const newest = (series, id) => !id || series.at(-1)?.day === this.hass?.states[id]?.state;
       this.statistics = {
         key,
+        history: found.history,
         rates,
         ecb: ecb2,
         periods: Object.fromEntries(found.loans.map((loan, index) => [loan.entity, periodsFrom(answers[index])])),
@@ -3013,7 +3173,7 @@ var EuriborCard = class extends i4 {
       };
       this.failed = void 0;
     } catch (error) {
-      this.failed = { key, at: now };
+      this.failed = { key, history: found.history, at: now };
       console.error("euribor-card: the statistics couldn't be read", error);
     } finally {
       if (this.loading === key) {
@@ -3092,6 +3252,9 @@ __decorateClass([
 __decorateClass([
   r5()
 ], EuriborCard.prototype, "lineFit", 2);
+__decorateClass([
+  r5()
+], EuriborCard.prototype, "failed", 2);
 if (!customElements.get("euribor-card")) {
   console.info(
     `%c  EURIBOR-CARD 

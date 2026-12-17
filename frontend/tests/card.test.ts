@@ -101,20 +101,22 @@ describe("the loans", () => {
         expect(element.getGridOptions()).toMatchObject({ rows: 8, min_rows: 8, max_rows: 8 });
         element.hass = { ...state, states: { [RATE]: { entity_id: RATE, state: "unavailable", attributes: {} } } };
         await settle(element);
-        expect(texts(element, ".message")).toEqual(["The rates aren't available"]);
+        expect(texts(element, ".look-message")).toEqual(["The rates are not available right now"]);
         expect(element.getGridOptions().rows).toBe(8);
     });
 
-    it("send the action of the sensor tapped", async () => {
-        const element = await card({ hold_action: { action: "none" } }, hass(2));
-        const sent: unknown[] = [];
-        element.addEventListener("hass-action", (event) => sent.push((event as CustomEvent).detail));
+    it("open the sensor tapped, or chosen with the keyboard, and so does the rate", async () => {
+        const opened: unknown[] = [];
+        const listen = (element: EuriborCard) =>
+            element.addEventListener("hass-more-info", (event) => opened.push((event as CustomEvent).detail.entityId));
+        const element = await card({}, hass(2));
+        listen(element);
         element.renderRoot.querySelectorAll<HTMLElement>(".tile")[1].click();
         element.renderRoot.querySelector<HTMLElement>(".reading")?.click();
-        expect(sent).toMatchObject([
-            { action: "tap", config: { entity: "sensor.loan_2" } },
-            { action: "tap", config: { entity: RATE } },
-        ]);
+        const rows = await card({}, hass(3));
+        listen(rows);
+        rows.renderRoot.querySelectorAll<HTMLElement>(".loan")[2].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+        expect(opened).toEqual(["sensor.loan_2", RATE, "sensor.loan_3"]);
     });
 });
 
@@ -194,6 +196,70 @@ describe("the header", () => {
     });
 });
 
+describe("a problem", () => {
+    /** The state with the rate sensor as given in its place, or gone. */
+    const instead = (change?: Partial<HassEntity>, entry: Partial<EntityRegistryEntry> = {}): HomeAssistant => {
+        const state = hass(1);
+        state.states[RATE] = change && { entity_id: RATE, state: "3.3", attributes: {}, ...change };
+        state.entities![RATE] = { ...state.entities![RATE]!, ...entry };
+        return state;
+    };
+
+    it.each<[string, Partial<EuriborCardConfig>, HomeAssistant, string]>([
+        ["nothing chosen", { entity: "" }, hass(), "Select a Euribor maturity in the card's settings"],
+        ["a sensor that isn't there", {}, instead(), `Sensor not found ${RATE}`],
+        ["a sensor that is unavailable", {}, instead({ state: "unavailable" }), "The rates are not available right now"],
+        [
+            "another integration's sensor",
+            {},
+            instead({}, { platform: "template" }),
+            `The selected sensor is not a Euribor maturity ${RATE}`,
+        ],
+        [
+            "the maturity's history sensor, even when unavailable",
+            {},
+            instead({ state: "unavailable" }, { translation_key: "history" }),
+            `The selected sensor is not a Euribor maturity ${RATE}`,
+        ],
+        [
+            "a loan, which has a maturity too",
+            { entity: "sensor.loan_1" },
+            hass(1),
+            "The selected sensor is not a Euribor maturity sensor.loan_1",
+        ],
+        [
+            "an unavailable loan, which nothing tells from a maturity",
+            { entity: "sensor.loan_1" },
+            (() => {
+                const state = hass(1);
+                state.states["sensor.loan_1"] = { entity_id: "sensor.loan_1", state: "unavailable", attributes: {} };
+                return state;
+            })(),
+            "The rates are not available right now",
+        ],
+        [
+            "the ECB's rate",
+            {},
+            instead({ attributes: { effective_date: "2026-06-11" } }),
+            `The selected sensor is not a Euribor maturity ${RATE}`,
+        ],
+    ])("with %s says so in both layouts, and reads no history", async (_name, config, state, message) => {
+        for (const layout of ["full", "line"] as const) {
+            const element = await card({ layout, ...config }, state);
+            expect(texts(element, ".look-message")).toEqual([message]);
+            expect(element.renderRoot.querySelector(".look-header, .chart, .ranges")).toBeNull();
+        }
+        expect(state.callWS).not.toHaveBeenCalled();
+    });
+
+    it("has over it only the icon and title the configuration has", async () => {
+        const element = await card({ title: "Rates", icon: "mdi:percent-outline" }, instead());
+        expect(texts(element, ".look-header")).toEqual(["Rates"]);
+        expect(element.renderRoot.querySelector<HTMLElement & { icon: string }>(".look-disc ha-icon")?.icon).toBe("mdi:percent-outline");
+        expect(element.renderRoot.querySelector(".reading, .look-sub")).toBeNull();
+    });
+});
+
 describe("the line", () => {
     it("has the rate and its change over the maturity's own length, on one row and without the loans", async () => {
         const state = hass(2);
@@ -212,6 +278,15 @@ describe("the line", () => {
         await settle(inner);
         expect(texts(inner, ".look-title")).toEqual(["Euribor 12 months"]);
         expect(inner.renderRoot.querySelectorAll(".tile")).toHaveLength(2);
+    });
+
+    it("closes the whole card when it leaves the page, so it doesn't come back open", async () => {
+        const element = await card({ layout: "line" });
+        element.renderRoot.querySelector<HTMLElement>(".look-line")?.click();
+        const dialog = element.renderRoot.querySelector("dialog")!;
+        expect(dialog.open).toBe(true);
+        element.remove();
+        expect(dialog.open).toBe(false);
     });
 
     it("has the same change over 12 months as the whole card over a year", async () => {
@@ -318,6 +393,126 @@ describe("the history", () => {
         await settle(element);
         expect(days(element)).toEqual(["2026-12-11", "2026-12-14"]);
     });
+});
+
+describe("a chart without a line", () => {
+    const sized = () => {
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(460);
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(190);
+    };
+    const answering = (answer: () => Promise<unknown>) => {
+        const state = hass(1);
+        state.callWS = vi.fn(answer) as unknown as HomeAssistant["callWS"];
+        return state;
+    };
+
+    it("says why in place of its legend", async () => {
+        sized();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const failed = await card(
+            {},
+            answering(() => Promise.reject(new Error("down"))),
+        );
+        expect(texts(failed, ".plot .look-message")).toEqual(["The history is not available right now"]);
+        expect(failed.renderRoot.querySelector(".look-legend")).toBeNull();
+        const empty = await card(
+            {},
+            answering(() => Promise.resolve({})),
+        );
+        expect(texts(empty, ".plot .look-message")).toEqual(["No data"]);
+        const disabled = hass();
+        delete disabled.entities![HISTORY];
+        expect(texts(await card({}, disabled), ".plot .look-message")).toEqual(["No data"]);
+    });
+
+    it("says nothing while the history is read, nor when there is one", async () => {
+        sized();
+        const reading = await card(
+            {},
+            answering(() => new Promise(() => undefined)),
+        );
+        expect(reading.renderRoot.querySelector(".look-message")).toBeNull();
+        const drawn = await card({}, hass(1));
+        expect(drawn.renderRoot.querySelector(".look-message")).toBeNull();
+        expect(drawn.renderRoot.querySelector(".look-legend")).not.toBeNull();
+    });
+
+    it("keeps the history it has when a newer one can't be read", async () => {
+        sized();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const state = hass(1);
+        const element = await card({}, state);
+        vi.mocked(state.callWS!).mockClear().mockRejectedValue(new Error("down"));
+        element.hass = { ...state, states: { ...state.states, [HISTORY]: { ...state.states[HISTORY]!, state: "2026-12-14" } } };
+        await settle(element);
+        expect(state.callWS).toHaveBeenCalled();
+        expect(element.renderRoot.querySelector(".look-message")).toBeNull();
+        expect(element.renderRoot.querySelector(".plot .rate")).not.toBeNull();
+    });
+
+    describe("once another maturity is chosen", () => {
+        const OTHER = "sensor.euribor_6_months";
+
+        /** A card whose maturity was changed to one with a history sensor or without, after its first reads and before the next. */
+        const switched = async (first: () => Promise<unknown>, next: () => Promise<unknown>, withHistory = true) => {
+            sized();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const state = hass();
+            const copy = (from: string, to: string) => {
+                state.states[to] = { ...state.states[from]!, entity_id: to };
+                state.entities![to] = { ...state.entities![from]!, entity_id: to, device_id: "other" };
+            };
+            copy(RATE, OTHER);
+            if (withHistory) {
+                copy(HISTORY, `${OTHER}_history`);
+            }
+            const answer = state.callWS as unknown as () => Promise<unknown>;
+            state.callWS = vi.fn(first === good ? answer : first) as unknown as HomeAssistant["callWS"];
+            const element = await card({}, state);
+            element.hass = { ...state, callWS: vi.fn(next) as unknown as HomeAssistant["callWS"] };
+            element.setConfig({ type: "custom:euribor-card", entity: OTHER });
+            await settle(element);
+            return element;
+        };
+        const good = () => Promise.resolve();
+        const down = () => Promise.reject(new Error("down"));
+        const never = () => new Promise(() => undefined);
+
+        it.each<[string, () => Promise<unknown>, boolean, string[]]>([
+            ["while its own is read", never, true, []],
+            ["when its own can't be read", down, true, ["The history is not available right now"]],
+            ["when it has no history sensor", down, false, ["No data"]],
+        ])("never shows the earlier one's line %s", async (_name, next, withHistory, message) => {
+            const element = await switched(good, next, withHistory);
+            expect(element.renderRoot.querySelector(".plot .rate")).toBeNull();
+            expect(texts(element, ".plot .look-message")).toEqual(message);
+        });
+
+        it("forgets that the earlier one's read failed", async () => {
+            expect(texts(await switched(down, never), ".plot .look-message")).toEqual([]);
+            expect(texts(await switched(down, down, false), ".plot .look-message")).toEqual(["No data"]);
+        });
+
+        it("leaves out an answer that comes for the earlier one", async () => {
+            let answer: (rows: unknown) => void = () => undefined;
+            const element = await switched(() => new Promise((resolve) => (answer = resolve)), never, false);
+            answer({
+                [HISTORY]: [
+                    { start: Date.parse("2026-12-10T22:00:00Z"), mean: 3.3 },
+                    { start: Date.parse("2026-12-11T22:00:00Z"), mean: 3.4 },
+                ],
+            });
+            await settle(element);
+            expect(element.renderRoot.querySelector(".plot .rate")).toBeNull();
+            expect(texts(element, ".plot .look-message")).toEqual(["No data"]);
+        });
+    });
+});
+
+it("is at most one section wide", async () => {
+    for (const layout of ["full", "line"] as const) {
+        expect((await card({ layout })).getGridOptions()).toMatchObject({ columns: 12, min_columns: 12, max_columns: 12 });
+    }
 });
 
 it("pointing at a day draws only the day, with the formatters it has", async () => {
