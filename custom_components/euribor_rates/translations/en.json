@@ -16,6 +16,9 @@
     },
     "abort": {
       "single_instance_allowed": "Euribor rates has already been added. Add further maturities to it."
+    },
+    "create_entry": {
+      "default": "The Euribor card's resource has now been added. Refresh your browser to make the card usable and visible in the card picker."
     }
   },
   "config_subentries": {

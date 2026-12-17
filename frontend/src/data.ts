@@ -45,11 +45,26 @@ export function rateSensors(hass: HomeAssistant): string[] {
         .sort();
 }
 
+/**
+ * Whether the sensor is some other than a maturity's rate. One that is unavailable has no attributes to tell, so then only
+ * what the registry says counts: the integration's main sensors, of maturities, loans and the ECB, have no translation key.
+ */
+export function isOther(hass: HomeAssistant, entity: string): boolean {
+    const attributes = hass.states[entity]?.attributes ?? {};
+    return (
+        platformOf(hass, entity) !== PLATFORM ||
+        !!hass.entities?.[entity]?.translation_key ||
+        "margin" in attributes ||
+        "effective_date" in attributes
+    );
+}
+
 /** The loans shown are the chosen ones in the order given, or every loan that follows the maturity by name. */
 export function sources(hass: HomeAssistant, entity: string, chosen?: string[]): Sources | undefined {
     const rate = hass.states[entity];
     const maturity = rate?.attributes.maturity;
-    if (!rate || typeof maturity !== "string") {
+    // A loan's rate sensor has a maturity too, but its rate isn't Euribor's.
+    if (!rate || typeof maturity !== "string" || !("latest_rate" in rate.attributes)) {
         return undefined;
     }
     const siblings = (id: string): Record<string, string> => {

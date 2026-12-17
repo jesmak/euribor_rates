@@ -11,18 +11,16 @@ import type { PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { guard } from "lit/directives/guard.js";
 
-import { GestureDetector, isTappable } from "./actions";
-import type { Gesture } from "./actions";
 import { axis, plot, pointer, scale } from "./chart";
 import type { ChartInput, ChartTexts, Scale } from "./chart";
 import { CARD_VERSION, STALE_HOURS, loanColor } from "./const";
-import { PLATFORM, rateSensors, sources } from "./data";
+import { PLATFORM, isOther, rateSensors, sources } from "./data";
 import type { Loan, Sources } from "./data";
 import "./editor";
 import { formatDay, formatFullDay, formatMonth, formatNumber, languageOf, percentSign, todayIn } from "./format";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { lineRest, measureLine, placeDialog } from "./look";
+import { lineRest, measureLine, nothingToShow, placeDialog, problem } from "./look";
 import type { LineFit, LinePart } from "./look";
 import {
     RANGES,
@@ -53,6 +51,8 @@ interface CardRegistration {
 
 interface Statistics {
     key: string;
+    /** The history sensor whose rates these are. */
+    history: string;
     rates: Point[];
     ecb: Point[];
     /** Each loan's lock periods since its start, by its rate sensor. */
@@ -96,14 +96,9 @@ export class EuriborCard extends LitElement {
     private scale?: Scale;
     private drawnAt = 0;
     private loading?: string;
-    private failed?: { key: string; at: number };
+    @state() private failed?: { key: string; history: string; at: number };
     private observed?: Element;
     private inner?: EuriborCard;
-    private tapped?: string;
-    private readonly gestures = new GestureDetector(
-        () => this.config,
-        (gesture) => this.act(gesture),
-    );
     private readonly resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => this.measure());
 
     constructor() {
@@ -155,10 +150,10 @@ export class EuriborCard extends LitElement {
         return Math.ceil(heightOf(this.rows()) / 50);
     }
 
-    /** The rows follow from the configuration and the loans, so a sections view's layout tab can't change them. */
+    /** One section at the most. The rows follow from the configuration and the loans, so a sections view's layout tab can't change them. */
     public getGridOptions(): Record<string, unknown> {
         const rows = this.rows();
-        return { columns: 12, min_columns: 12, rows, min_rows: rows, max_rows: rows };
+        return { columns: 12, min_columns: 12, max_columns: 12, rows, min_rows: rows, max_rows: rows };
     }
 
     private rows(): number {
@@ -179,8 +174,9 @@ export class EuriborCard extends LitElement {
         super.disconnectedCallback();
         this.resizes?.disconnect();
         this.observed = undefined;
-        this.gestures.dispose();
         this.stopFollowing();
+        // Off the page a dialog keeps its open attribute, and would come back open but no longer placed over the card.
+        this.renderRoot.querySelector<HTMLDialogElement>("dialog[open]")?.close();
     }
 
     /** Home Assistant hands over a new `hass` at every change of any state, and few of them are the integration's. */
@@ -210,6 +206,11 @@ export class EuriborCard extends LitElement {
         this.found =
             this.hass && this.config?.entity ? sources(this.hass, this.config.entity, this.isLine() ? [] : this.config.loans) : undefined;
         this.loanCount = this.found?.loans.length ?? this.loanCount;
+        if (this.found) {
+            // Once another maturity is chosen, the earlier one's history is never shown as its own, nor a failure to read it.
+            this.statistics = this.statistics?.history === this.found.history ? this.statistics : undefined;
+            this.failed = this.failed?.history === this.found.history ? this.failed : undefined;
+        }
         this.input = this.found && this.chartInput(this.found);
         this.scale = this.input && scale(this.input);
     }
@@ -264,11 +265,9 @@ export class EuriborCard extends LitElement {
         }
         const found = this.found;
         if (!found) {
-            return this.card(
-                html`<div class="card">
-                    <div class="message">${this.text(this.config.entity ? "card.unavailable" : "card.no_entity")}</div>
-                </div>`,
-            );
+            return this.isLine()
+                ? html`<ha-card class="look-line">${this.reason(true)}</ha-card>`
+                : this.card(html`<div class="card">${this.ownHeader()} ${this.reason(false)}</div>`);
         }
         if (this.isLine()) {
             return html`${this.card(this.line(found))}
@@ -290,6 +289,33 @@ export class EuriborCard extends LitElement {
 
     private card(content: TemplateResult): TemplateResult {
         return html`<ha-card style="height: ${heightOf(this.rows())}px">${content}</ha-card>`;
+    }
+
+    /** Why there is no rate to show. */
+    private reason(beside: boolean): TemplateResult {
+        const { entity } = this.config!;
+        const hass = this.hass!;
+        if (!entity) {
+            return problem("setup", this.text("card.no_entity"), { beside });
+        }
+        if (!hass.states[entity]) {
+            return problem("missing", this.text("card.not_found"), { ids: [entity], beside });
+        }
+        return isOther(hass, entity)
+            ? problem("missing", this.text("card.wrong_entity"), { ids: [entity], beside })
+            : problem("unavailable", this.text("card.unavailable"), { beside });
+    }
+
+    /** The header over a problem, with only the icon and the title that the configuration itself has. */
+    private ownHeader(): TemplateResult | typeof nothing {
+        const title = this.config?.title?.trim();
+        const icon = this.config?.icon?.trim();
+        return title || icon
+            ? html`<div class="look-header">
+                  ${icon ? html`<div class="look-disc"><ha-icon .icon=${icon}></ha-icon></div>` : nothing}
+                  ${title ? html`<span class="look-title" title=${title}>${title}</span>` : nothing}
+              </div>`
+            : nothing;
     }
 
     private header(found: Sources): TemplateResult {
@@ -399,47 +425,24 @@ export class EuriborCard extends LitElement {
         return `${formatFullDay(this.hass, loan.nextReset)} · ${this.text("card.days", { days: String(days) })}`;
     }
 
-    /** A part that stands for a sensor, which a tap, a hold or a double tap acts on. */
+    /** A part that stands for a sensor, which a tap opens. */
     private tappable(entity: string, classes: string, content: TemplateResult): TemplateResult {
-        if (!isTappable(this.config ?? {})) {
-            return html`<div class=${classes}>${content}</div>`;
-        }
+        const open = () =>
+            this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: entity }, bubbles: true, composed: true }));
         return html`<div
             class=${classes}
             role="button"
             tabindex="0"
-            @pointerdown=${(event: PointerEvent) => {
-                this.tapped = entity;
-                this.gestures.pointerDown(event);
-            }}
-            @pointerup=${() => this.gestures.pointerUp()}
-            @pointercancel=${() => this.gestures.pointerUp()}
-            @pointerleave=${() => this.gestures.pointerUp()}
-            @click=${() => {
-                this.tapped = entity;
-                this.gestures.click();
-            }}
+            @click=${open}
             @keydown=${(event: KeyboardEvent) => {
                 if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    this.tapped = entity;
-                    this.gestures.click();
+                    open();
                 }
             }}
         >
             ${content}
         </div>`;
-    }
-
-    private act(gesture: Gesture): void {
-        const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-        this.dispatchEvent(
-            new CustomEvent("hass-action", {
-                detail: { config: { entity: this.tapped, tap_action, hold_action, double_tap_action }, action: gesture },
-                bubbles: true,
-                composed: true,
-            }),
-        );
     }
 
     // ---- The chart ----
@@ -475,6 +478,7 @@ export class EuriborCard extends LitElement {
 
     private chart(found: Sources): TemplateResult {
         const { input, scale: drawn } = this;
+        const empty = this.noChart(found);
         const point = input && this.hover ? input.rates.find((rate) => rate.day === this.hover) : undefined;
         return html`<div class="chart">
             <div
@@ -494,13 +498,27 @@ export class EuriborCard extends LitElement {
                 @blur=${() => (this.hover = undefined)}
             >
                 ${guard([input, this.hass?.locale, this.hass?.language], () => (input && drawn ? plot(input, drawn, this.chartTexts()) : nothing))}
-                ${input && drawn && point ? pointer(input, drawn, point) : nothing} ${this.legend(found)}
+                ${input && drawn && point ? pointer(input, drawn, point) : nothing} ${empty === nothing ? this.legend(found) : empty}
             </div>
             <div class="axis">
                 ${guard([input, this.hass?.locale, this.hass?.language], () => (input && drawn ? axis(drawn, input.width, this.chartTexts()) : nothing))}
             </div>
             ${input && drawn && point ? this.tip(found, input, drawn, point) : nothing}
         </div>`;
+    }
+
+    /** Why the chart has no line, once the history has been read or has failed to be. */
+    private noChart(found: Sources): TemplateResult | typeof nothing {
+        if (this.input) {
+            return nothing;
+        }
+        if (this.failed) {
+            return nothingToShow("mdi:cloud-off-outline", this.text("card.history_failed"), { middle: true });
+        }
+        // Without the history sensor nothing is read. A plot not measured yet gets its line as soon as it is.
+        return !found.history || (this.statistics && this.size.width)
+            ? nothingToShow("mdi:chart-line", this.text("card.no_history"), { middle: true })
+            : nothing;
     }
 
     private chartTexts(): ChartTexts {
@@ -760,6 +778,7 @@ export class EuriborCard extends LitElement {
             const newest = (series: Point[], id?: string): boolean => !id || series.at(-1)?.day === this.hass?.states[id]?.state;
             this.statistics = {
                 key,
+                history: found.history,
                 rates,
                 ecb,
                 periods: Object.fromEntries(found.loans.map((loan, index) => [loan.entity, periodsFrom(answers[index])])),
@@ -769,7 +788,7 @@ export class EuriborCard extends LitElement {
             };
             this.failed = undefined;
         } catch (error) {
-            this.failed = { key, at: now };
+            this.failed = { key, history: found.history, at: now };
             console.error("euribor-card: the statistics couldn't be read", error);
         } finally {
             if (this.loading === key) {

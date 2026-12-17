@@ -1,6 +1,6 @@
 import { css } from "lit";
 
-import { lookDialog, lookHeader, lookLine, lookPills, lookPlot, lookTip } from "./look";
+import { lookDialog, lookHeader, lookLine, lookMessage, lookPills, lookPlot, lookTip } from "./look";
 import { sideScrollStyles } from "./side-scroll";
 
 export const styles = [
@@ -8,6 +8,7 @@ export const styles = [
     lookPills,
     lookPlot,
     lookTip,
+    lookMessage,
     lookLine,
     lookDialog,
     sideScrollStyles,
@@ -371,18 +372,6 @@ export const styles = [
             gap: 12px;
         }
 
-        .message {
-            position: absolute;
-            inset: 0;
-            display: grid;
-            place-content: center;
-            padding: var(--pad);
-            text-align: center;
-            font-size: 13px;
-            line-height: 18px;
-            color: var(--secondary-text-color);
-        }
-
         /* ---- The line and the whole card over it ---- */
 
         .look-line:focus-visible {
@@ -401,7 +390,6 @@ export const styles = [
         /* As wide as the card and as high as the window lets it be. */
         .look-dialog {
             padding: 0;
-            max-width: none;
             max-height: calc(100dvh - 16px);
             overflow: auto;
         }
@@ -423,7 +411,7 @@ export const styles = [
             }
             .tile[role="button"]:hover,
             .loan[role="button"]:hover::after,
-            .look-line:hover {
+            .look-line[role="button"]:hover {
                 background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
             }
             .reading[role="button"]:hover {

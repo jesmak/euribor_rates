@@ -9,13 +9,16 @@
           "days": "Tuotavan historian pituus päivinä"
         },
         "data_description": {
-          "maturity": "Korkojaksolle luodaan kolme sensoria. Ne näyttävät koron, sen julkaisupäivän ja historian.",
+          "maturity": "Korkojaksolle luodaan kolme anturia. Ne näyttävät koron, sen julkaisupäivän ja historian.",
           "days": "Kuinka kauas taaksepäin historia ulottuu, päivinä. Se kirjoitetaan uudelleen aina, kun uusia korkoja julkaistaan."
         }
       }
     },
     "abort": {
       "single_instance_allowed": "Euribor-korot on jo lisätty. Lisää uudet korkojaksot siihen."
+    },
+    "create_entry": {
+      "default": "Euribor-kortin resurssi on nyt lisätty. Päivitä selain, jotta kortti on käytettävissä ja näkyy korttivalitsimessa."
     }
   },
   "config_subentries": {
@@ -33,7 +36,7 @@
             "days": "Tuotavan historian pituus päivinä"
           },
           "data_description": {
-            "maturity": "Korkojaksolle luodaan kolme sensoria. Ne näyttävät koron, sen julkaisupäivän ja historian.",
+            "maturity": "Korkojaksolle luodaan kolme anturia. Ne näyttävät koron, sen julkaisupäivän ja historian.",
             "days": "Kuinka kauas taaksepäin historia ulottuu, päivinä. Se kirjoitetaan uudelleen aina, kun uusia korkoja julkaistaan."
           }
         },
@@ -73,7 +76,7 @@
             "rounding": "Koron pyöristyksen suunta"
           },
           "data_description": {
-            "name": "Lainalle luodaan tämänniminen laite. Sen sensorit näyttävät lainan koron, euriborin johon se on sidottu, koron uusimmalla euriborilla ja seuraavan tarkistuspäivän.",
+            "name": "Lainalle luodaan tämänniminen laite. Sen anturit näyttävät lainan koron, euriborin johon se on sidottu, koron uusimmalla euriborilla ja seuraavan tarkistuspäivän.",
             "maturity": "Euribor, jota laina seuraa. 12 kuukauden lainan korko tarkistetaan kerran vuodessa, 3 kuukauden neljä kertaa vuodessa, jne.",
             "margin": "Pankin marginaali, joka lisätään euriboriin.",
             "start_date": "Päivä, jona laina nostettiin. Korko tarkistetaan sen mukaan, ja kaavio näyttää lainan korot siitä alkaen.",
