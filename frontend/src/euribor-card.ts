@@ -14,7 +14,7 @@ import { guard } from "lit/directives/guard.js";
 import { axis, plot, pointer, scale } from "./chart";
 import type { ChartInput, ChartTexts, Scale } from "./chart";
 import { CARD_VERSION, STALE_HOURS, loanColor } from "./const";
-import { PLATFORM, isOther, rateSensors, sources } from "./data";
+import { isOther, ownEntities, rateSensors, sources } from "./data";
 import type { Loan, Sources } from "./data";
 import "./editor";
 import { formatDay, formatFullDay, formatMonth, formatNumber, languageOf, percentSign, todayIn } from "./format";
@@ -23,11 +23,15 @@ import { browserLanguage, translate } from "./localize/localize";
 import { lineRest, measureLine, nothingToShow, placeDialog, problem } from "./look";
 import type { LineFit, LinePart } from "./look";
 import {
+    DAY,
     RANGES,
+    addMonths,
     availableRanges,
     changeOver,
     changeSince,
+    dayOf,
     maturityBefore,
+    moment,
     nearest,
     periodsFrom,
     points,
@@ -63,8 +67,11 @@ interface Statistics {
     retries: number;
 }
 
-// The statistics are read from the start of Euribor, as the ranges shown depend on how far back they reach.
-const HISTORY_START = "1998-12-30T00:00:00Z";
+// The statistics are read from the start of Euribor when the range can be chosen, as the ranges offered depend on how
+// far back they reach.
+const HISTORY_START = "1998-12-30";
+// A week before the first day drawn, so that the rate on that day is there even when it falls on a weekend or holiday.
+const START_SLACK_DAYS = 7;
 // A failed read, or one that came before the recorder had written the newest day, is tried again after a minute, the
 // latter a few times at most.
 const RETRY_MS = 60_000;
@@ -191,9 +198,7 @@ export class EuriborCard extends LitElement {
             previous.locale !== hass.locale ||
             previous.language !== hass.language ||
             previous.config?.time_zone !== hass.config?.time_zone ||
-            Object.values(hass.entities ?? {}).some(
-                (entry) => entry?.platform === PLATFORM && previous.states[entry.entity_id] !== hass.states[entry.entity_id],
-            )
+            ownEntities(hass).some((id) => previous.states[id] !== hass.states[id])
         );
     }
 
@@ -739,10 +744,13 @@ export class EuriborCard extends LitElement {
         if (!hass || !callWS || !found?.history) {
             return;
         }
-        const ids = [found.history, ...(found.ecbHistory ? [found.ecbHistory] : [])];
+        const ecbHistory = !this.isLine() && this.ecbMode() !== "none" ? found.ecbHistory : undefined;
+        const ids = [found.history, ...(ecbHistory ? [ecbHistory] : [])];
+        const start = this.historyStart(found);
         // A history sensor's state is the day of its newest rate, so a new day reads the statistics again. A loan's
         // periods change with the reset that locks its rate, and their rates with its margin and rounding.
         const key = [
+            start,
             ...ids.map((id) => `${id}:${this.hass?.states[id]?.state}`),
             ...found.loans.map((loan) => [loan.entity, loan.reset, loan.pending, loan.margin, loan.roundingStep, loan.rounding].join(":")),
         ].join("|");
@@ -760,7 +768,7 @@ export class EuriborCard extends LitElement {
             const [rows, ...answers] = await Promise.all([
                 callWS<Record<string, StatisticRow[]>>({
                     type: "recorder/statistics_during_period",
-                    start_time: HISTORY_START,
+                    start_time: `${start}T00:00:00Z`,
                     statistic_ids: ids,
                     period: "day",
                     types: ["mean"],
@@ -773,7 +781,7 @@ export class EuriborCard extends LitElement {
             }
             const zone = hass.config?.time_zone;
             const rates = points(rows[found.history], zone);
-            const ecb = found.ecbHistory ? points(rows[found.ecbHistory], zone) : [];
+            const ecb = ecbHistory ? points(rows[ecbHistory], zone) : [];
             // The history sensor shows a new day as soon as its rows are queued, which can be before the recorder writes them.
             const newest = (series: Point[], id?: string): boolean => !id || series.at(-1)?.day === this.hass?.states[id]?.state;
             this.statistics = {
@@ -782,7 +790,7 @@ export class EuriborCard extends LitElement {
                 rates,
                 ecb,
                 periods: Object.fromEntries(found.loans.map((loan, index) => [loan.entity, periodsFrom(answers[index])])),
-                complete: newest(rates, found.history) && newest(ecb, found.ecbHistory),
+                complete: newest(rates, found.history) && newest(ecb, ecbHistory),
                 readAt: now,
                 retries: read ? read.retries + 1 : 0,
             };
@@ -795,6 +803,19 @@ export class EuriborCard extends LitElement {
                 this.loading = undefined;
             }
         }
+    }
+
+    /** The first day read: only as far back as the layout draws, the whole history where a range can be chosen. */
+    private historyStart(found: Sources): string {
+        const back = (day: string) => dayOf(moment(day) - START_SLACK_DAYS * DAY);
+        if (this.isLine()) {
+            // The line's change is over the maturity's length back from the newest rate, whose day is the history sensor's state.
+            const newest = found.history ? this.hass?.states[found.history]?.state : undefined;
+            const from = newest && /^\d{4}-\d{2}-\d{2}$/.test(newest) ? maturityBefore(found.maturity, newest) : undefined;
+            return from ? back(from) : HISTORY_START;
+        }
+        const months = RANGES.find(({ key }) => key === (this.config?.range ?? "1y"))?.months;
+        return this.config?.show_ranges === false && months ? back(addMonths(this.today(), -months)) : HISTORY_START;
     }
 
     private availableRanges(): RangeKey[] {

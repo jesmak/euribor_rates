@@ -35,12 +35,34 @@ export interface Sources {
     ecbHistory?: string;
 }
 
+const ownByRegistry = new WeakMap<object, string[]>();
+
+/** The integration's entities, looked up again only when the entity registry changes, not at every state change. */
+export function ownEntities(hass: HomeAssistant): string[] {
+    const registry = hass.entities;
+    if (!registry) {
+        return [];
+    }
+    let ids = ownByRegistry.get(registry);
+    if (!ids) {
+        ids = Object.values(registry)
+            .filter((entry) => entry?.platform === PLATFORM)
+            .map((entry) => entry!.entity_id);
+        ownByRegistry.set(registry, ids);
+    }
+    return ids;
+}
+
+function ownStates(hass: HomeAssistant): HassEntity[] {
+    return ownEntities(hass)
+        .map((id) => hass.states[id])
+        .filter((state): state is HassEntity => !!state);
+}
+
 /** The maturities' rate sensors, which are what the card is set to. */
 export function rateSensors(hass: HomeAssistant): string[] {
-    return Object.values(hass.states)
-        .filter(
-            (state): state is HassEntity => !!state && platformOf(hass, state.entity_id) === PLATFORM && "latest_rate" in state.attributes,
-        )
+    return ownStates(hass)
+        .filter((state) => "latest_rate" in state.attributes)
         .map((state) => state.entity_id)
         .sort();
 }
@@ -70,17 +92,16 @@ export function sources(hass: HomeAssistant, entity: string, chosen?: string[]):
     const siblings = (id: string): Record<string, string> => {
         const device = hass.entities?.[id]?.device_id;
         const found: Record<string, string> = {};
-        for (const entry of Object.values(hass.entities ?? {})) {
-            if (entry && device && entry.device_id === device && entry.platform === PLATFORM) {
+        for (const own of ownEntities(hass)) {
+            const entry = hass.entities?.[own];
+            if (entry && device && entry.device_id === device) {
                 found[entry.translation_key ?? ""] = entry.entity_id;
             }
         }
         return found;
     };
     const own = siblings(entity);
-    const ecbRate = Object.values(hass.states).find(
-        (state) => !!state && platformOf(hass, state.entity_id) === PLATFORM && "effective_date" in state.attributes,
-    );
+    const ecbRate = ownStates(hass).find((state) => "effective_date" in state.attributes);
     return {
         rate,
         maturity,
@@ -94,13 +115,8 @@ export function sources(hass: HomeAssistant, entity: string, chosen?: string[]):
 
 function loans(hass: HomeAssistant, maturity: string, siblings: (id: string) => Record<string, string>): Loan[] {
     const result: Loan[] = [];
-    for (const state of Object.values(hass.states)) {
-        if (
-            !state ||
-            platformOf(hass, state.entity_id) !== PLATFORM ||
-            !("margin" in state.attributes) ||
-            state.attributes.maturity !== maturity
-        ) {
+    for (const state of ownStates(hass)) {
+        if (!("margin" in state.attributes) || state.attributes.maturity !== maturity) {
             continue;
         }
         const own = siblings(state.entity_id);

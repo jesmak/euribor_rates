@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../src/euribor-card";
 import type { EuriborCard } from "../src/euribor-card";
+import { rateSensors } from "../src/data";
 import type { EntityRegistryEntry, HassEntity, HomeAssistant } from "../src/hass";
 import type { EuriborCardConfig } from "../src/types";
 
@@ -393,6 +394,56 @@ describe("the history", () => {
         await settle(element);
         expect(days(element)).toEqual(["2026-12-11", "2026-12-14"]);
     });
+
+    describe("is read only as far back as the layout draws", () => {
+        /** The card's state with the ECB's rate and its history. */
+        const withEcb = (): HomeAssistant => {
+            const state = hass();
+            state.states["sensor.ecb"] = { entity_id: "sensor.ecb", state: "2.0", attributes: { effective_date: "2025-06-11" } };
+            state.states["sensor.ecb_history"] = { entity_id: "sensor.ecb_history", state: "2026-12-11", attributes: {} };
+            state.entities = {
+                ...state.entities,
+                "sensor.ecb": { entity_id: "sensor.ecb", device_id: "ecb", platform: "euribor_rates" },
+                "sensor.ecb_history": {
+                    entity_id: "sensor.ecb_history",
+                    device_id: "ecb",
+                    platform: "euribor_rates",
+                    translation_key: "history",
+                },
+            };
+            return state;
+        };
+        const asked = async (config: Partial<EuriborCardConfig>) => {
+            const state = withEcb();
+            await card(config, state);
+            const [message] = vi.mocked(state.callWS!).mock.calls.find(([sent]) => sent.type === "recorder/statistics_during_period")!;
+            return [message.start_time, message.statistic_ids];
+        };
+
+        it("the whole history and the ECB's where a range can be chosen", async () => {
+            expect(await asked({})).toEqual(["1998-12-30T00:00:00Z", [HISTORY, "sensor.ecb_history"]]);
+        });
+
+        it("the range kept a week back, and no ECB when it isn't shown", async () => {
+            expect(await asked({ show_ranges: false, range: "2y", ecb: "none" })).toEqual(["2024-12-07T00:00:00Z", [HISTORY]]);
+        });
+
+        it("the maturity's length back from the newest rate for the line", async () => {
+            expect(await asked({ layout: "line" })).toEqual(["2025-12-04T00:00:00Z", [HISTORY]]);
+        });
+    });
+});
+
+it("a sensor added to the registry is found, though the earlier registry was gone through already", async () => {
+    const state = hass();
+    expect(rateSensors(state)).toEqual([RATE]);
+    const other = "sensor.euribor_3_months";
+    const added: HomeAssistant = {
+        ...state,
+        states: { ...state.states, [other]: { entity_id: other, state: "2.1", attributes: { latest_rate: 2.1, maturity: "3 months" } } },
+        entities: { ...state.entities, [other]: { entity_id: other, device_id: "other", platform: "euribor_rates" } },
+    };
+    expect(rateSensors(added)).toEqual([RATE, other]);
 });
 
 describe("a chart without a line", () => {

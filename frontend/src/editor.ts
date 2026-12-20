@@ -35,6 +35,7 @@ export class EuriborCardEditor extends LitElement {
     // Kept apart from the configuration, as chosen loans with none picked yet are an empty list just like no loans.
     @state() private loanMode: LoanMode = "all";
     private readonly typing = new Typing(this, () => this.send());
+    private choices?: { registry: HomeAssistant["entities"]; entity: string; rates: string[]; loans: string[] };
 
     public setConfig(config: EuriborCardConfig): void {
         this.config = { ...config };
@@ -63,16 +64,14 @@ export class EuriborCardEditor extends LitElement {
 
     private schema(hass: HomeAssistant): FormData[] {
         const text = (key: string) => this.text(key);
-        const loans = (this.config.entity ? sources(hass, this.config.entity)?.loans : undefined) ?? [];
+        const { rates, loans } = this.choicesFor(hass);
         return [
             layoutField(LAYOUTS, text),
             { name: "title", selector: { text: {} } },
             { name: "icon", selector: { icon: {} } },
-            { name: "entity", required: true, selector: { entity: { include_entities: rateSensors(hass) } } },
+            { name: "entity", required: true, selector: { entity: { include_entities: rates } } },
             dropdown("loan_mode", LOAN_MODES, text),
-            ...(this.loanMode === "chosen"
-                ? [{ name: "loans", selector: { entity: { multiple: true, include_entities: loans.map((loan) => loan.entity) } } }]
-                : []),
+            ...(this.loanMode === "chosen" ? [{ name: "loans", selector: { entity: { multiple: true, include_entities: loans } } }] : []),
             ...(this.loanMode === "none" ? [] : [dropdown("loans_on_chart", LOAN_MARKS, text)]),
             dropdown("ecb", ECB_MODES, text),
             { name: "show_ranges", selector: { boolean: {} } },
@@ -85,6 +84,16 @@ export class EuriborCardEditor extends LitElement {
             },
             { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
         ];
+    }
+
+    /** The sensors to choose from, looked up again only when the entity registry or the maturity changes, not at every state change. */
+    private choicesFor(hass: HomeAssistant): { rates: string[]; loans: string[] } {
+        const entity = this.config.entity;
+        if (!this.choices || this.choices.registry !== hass.entities || this.choices.entity !== entity) {
+            const loans = (entity ? sources(hass, entity)?.loans : undefined) ?? [];
+            this.choices = { registry: hass.entities, entity, rates: rateSensors(hass), loans: loans.map((loan) => loan.entity) };
+        }
+        return this.choices;
     }
 
     private valueChanged(event: CustomEvent<{ value: FormData }>): void {

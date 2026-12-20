@@ -913,10 +913,24 @@ var STALE_HOURS = 150;
 
 // src/data.ts
 var PLATFORM = "euribor_rates";
+var ownByRegistry = /* @__PURE__ */ new WeakMap();
+function ownEntities(hass) {
+  const registry = hass.entities;
+  if (!registry) {
+    return [];
+  }
+  let ids = ownByRegistry.get(registry);
+  if (!ids) {
+    ids = Object.values(registry).filter((entry) => entry?.platform === PLATFORM).map((entry) => entry.entity_id);
+    ownByRegistry.set(registry, ids);
+  }
+  return ids;
+}
+function ownStates(hass) {
+  return ownEntities(hass).map((id) => hass.states[id]).filter((state) => !!state);
+}
 function rateSensors(hass) {
-  return Object.values(hass.states).filter(
-    (state) => !!state && platformOf(hass, state.entity_id) === PLATFORM && "latest_rate" in state.attributes
-  ).map((state) => state.entity_id).sort();
+  return ownStates(hass).filter((state) => "latest_rate" in state.attributes).map((state) => state.entity_id).sort();
 }
 function isOther(hass, entity) {
   const attributes = hass.states[entity]?.attributes ?? {};
@@ -931,17 +945,16 @@ function sources(hass, entity, chosen) {
   const siblings = (id) => {
     const device = hass.entities?.[id]?.device_id;
     const found = {};
-    for (const entry of Object.values(hass.entities ?? {})) {
-      if (entry && device && entry.device_id === device && entry.platform === PLATFORM) {
+    for (const own3 of ownEntities(hass)) {
+      const entry = hass.entities?.[own3];
+      if (entry && device && entry.device_id === device) {
         found[entry.translation_key ?? ""] = entry.entity_id;
       }
     }
     return found;
   };
   const own2 = siblings(entity);
-  const ecbRate = Object.values(hass.states).find(
-    (state) => !!state && platformOf(hass, state.entity_id) === PLATFORM && "effective_date" in state.attributes
-  );
+  const ecbRate = ownStates(hass).find((state) => "effective_date" in state.attributes);
   return {
     rate,
     maturity,
@@ -954,8 +967,8 @@ function sources(hass, entity, chosen) {
 }
 function loans(hass, maturity, siblings) {
   const result = [];
-  for (const state of Object.values(hass.states)) {
-    if (!state || platformOf(hass, state.entity_id) !== PLATFORM || !("margin" in state.attributes) || state.attributes.maturity !== maturity) {
+  for (const state of ownStates(hass)) {
+    if (!("margin" in state.attributes) || state.attributes.maturity !== maturity) {
       continue;
     }
     const own2 = siblings(state.entity_id);
@@ -1361,14 +1374,14 @@ var EuriborCardEditor = class extends i4 {
   }
   schema(hass) {
     const text = (key) => this.text(key);
-    const loans2 = (this.config.entity ? sources(hass, this.config.entity)?.loans : void 0) ?? [];
+    const { rates, loans: loans2 } = this.choicesFor(hass);
     return [
       layoutField(LAYOUTS, text),
       { name: "title", selector: { text: {} } },
       { name: "icon", selector: { icon: {} } },
-      { name: "entity", required: true, selector: { entity: { include_entities: rateSensors(hass) } } },
+      { name: "entity", required: true, selector: { entity: { include_entities: rates } } },
       dropdown("loan_mode", LOAN_MODES, text),
-      ...this.loanMode === "chosen" ? [{ name: "loans", selector: { entity: { multiple: true, include_entities: loans2.map((loan) => loan.entity) } } }] : [],
+      ...this.loanMode === "chosen" ? [{ name: "loans", selector: { entity: { multiple: true, include_entities: loans2 } } }] : [],
       ...this.loanMode === "none" ? [] : [dropdown("loans_on_chart", LOAN_MARKS, text)],
       dropdown("ecb", ECB_MODES, text),
       { name: "show_ranges", selector: { boolean: {} } },
@@ -1381,6 +1394,15 @@ var EuriborCardEditor = class extends i4 {
       },
       { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } }
     ];
+  }
+  /** The sensors to choose from, looked up again only when the entity registry or the maturity changes, not at every state change. */
+  choicesFor(hass) {
+    const entity = this.config.entity;
+    if (!this.choices || this.choices.registry !== hass.entities || this.choices.entity !== entity) {
+      const loans2 = (entity ? sources(hass, entity)?.loans : void 0) ?? [];
+      this.choices = { registry: hass.entities, entity, rates: rateSensors(hass), loans: loans2.map((loan) => loan.entity) };
+    }
+    return this.choices;
   }
   valueChanged(event) {
     event.stopPropagation();
@@ -2585,7 +2607,8 @@ var styles = [
 ];
 
 // src/euribor-card.ts
-var HISTORY_START = "1998-12-30T00:00:00Z";
+var HISTORY_START = "1998-12-30";
+var START_SLACK_DAYS = 7;
 var RETRY_MS = 6e4;
 var MAX_RETRIES = 5;
 var REDRAW_MS = 6e4;
@@ -2731,9 +2754,7 @@ var EuriborCard = class extends i4 {
     if (!previous || !hass || [...changed.keys()].some((key) => key !== "hass") || Date.now() - this.drawnAt > REDRAW_MS) {
       return true;
     }
-    return previous.entities !== hass.entities || previous.locale !== hass.locale || previous.language !== hass.language || previous.config?.time_zone !== hass.config?.time_zone || Object.values(hass.entities ?? {}).some(
-      (entry) => entry?.platform === PLATFORM && previous.states[entry.entity_id] !== hass.states[entry.entity_id]
-    );
+    return previous.entities !== hass.entities || previous.locale !== hass.locale || previous.language !== hass.language || previous.config?.time_zone !== hass.config?.time_zone || ownEntities(hass).some((id) => previous.states[id] !== hass.states[id]);
   }
   willUpdate(changed) {
     if (changed.size === 1 && changed.has("hover")) {
@@ -3132,8 +3153,11 @@ var EuriborCard = class extends i4 {
     if (!hass || !callWS || !found?.history) {
       return;
     }
-    const ids = [found.history, ...found.ecbHistory ? [found.ecbHistory] : []];
+    const ecbHistory = !this.isLine() && this.ecbMode() !== "none" ? found.ecbHistory : void 0;
+    const ids = [found.history, ...ecbHistory ? [ecbHistory] : []];
+    const start = this.historyStart(found);
     const key = [
+      start,
       ...ids.map((id) => `${id}:${this.hass?.states[id]?.state}`),
       ...found.loans.map((loan) => [loan.entity, loan.reset, loan.pending, loan.margin, loan.roundingStep, loan.rounding].join(":"))
     ].join("|");
@@ -3147,7 +3171,7 @@ var EuriborCard = class extends i4 {
       const [rows, ...answers] = await Promise.all([
         callWS({
           type: "recorder/statistics_during_period",
-          start_time: HISTORY_START,
+          start_time: `${start}T00:00:00Z`,
           statistic_ids: ids,
           period: "day",
           types: ["mean"]
@@ -3159,7 +3183,7 @@ var EuriborCard = class extends i4 {
       }
       const zone = hass.config?.time_zone;
       const rates = points(rows[found.history], zone);
-      const ecb2 = found.ecbHistory ? points(rows[found.ecbHistory], zone) : [];
+      const ecb2 = ecbHistory ? points(rows[ecbHistory], zone) : [];
       const newest = (series, id) => !id || series.at(-1)?.day === this.hass?.states[id]?.state;
       this.statistics = {
         key,
@@ -3167,7 +3191,7 @@ var EuriborCard = class extends i4 {
         rates,
         ecb: ecb2,
         periods: Object.fromEntries(found.loans.map((loan, index) => [loan.entity, periodsFrom(answers[index])])),
-        complete: newest(rates, found.history) && newest(ecb2, found.ecbHistory),
+        complete: newest(rates, found.history) && newest(ecb2, ecbHistory),
         readAt: now,
         retries: read2 ? read2.retries + 1 : 0
       };
@@ -3180,6 +3204,17 @@ var EuriborCard = class extends i4 {
         this.loading = void 0;
       }
     }
+  }
+  /** The first day read: only as far back as the layout draws, the whole history where a range can be chosen. */
+  historyStart(found) {
+    const back = (day2) => dayOf(moment(day2) - START_SLACK_DAYS * DAY);
+    if (this.isLine()) {
+      const newest = found.history ? this.hass?.states[found.history]?.state : void 0;
+      const from = newest && /^\d{4}-\d{2}-\d{2}$/.test(newest) ? maturityBefore(found.maturity, newest) : void 0;
+      return from ? back(from) : HISTORY_START;
+    }
+    const months = RANGES.find(({ key }) => key === (this.config?.range ?? "1y"))?.months;
+    return this.config?.show_ranges === false && months ? back(addMonths(this.today(), -months)) : HISTORY_START;
   }
   availableRanges() {
     return availableRanges(this.statistics?.rates ?? [], this.today());
