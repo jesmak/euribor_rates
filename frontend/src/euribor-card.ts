@@ -20,7 +20,7 @@ import "./editor";
 import { formatDay, formatFullDay, formatMonth, formatNumber, languageOf, percentSign, todayIn } from "./format";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { lineRest, measureLine, nothingToShow, placeDialog, problem } from "./look";
+import { closeBeside, lineRest, measureLine, nothingToShow, placeDialog, problem } from "./look";
 import type { LineFit, LinePart } from "./look";
 import {
     DAY,
@@ -148,7 +148,8 @@ export class EuriborCard extends LitElement {
         if (config.range !== this.config?.range) {
             this.range = undefined;
         }
-        this.config = { ...config };
+        // YAML reads a title such as 2026 as a number.
+        this.config = { ...config, title: config.title == null ? undefined : String(config.title) };
     }
 
     // ---- The height ----
@@ -280,7 +281,8 @@ export class EuriborCard extends LitElement {
                     class="look-dialog"
                     aria-label=${this.name(found)}
                     @close=${this.wholeClosed}
-                    @click=${this.wholeClicked}
+                    @pointerdown=${closeBeside}
+                    @click=${closeBeside}
                 ></dialog>`;
         }
         const tiles = found.loans.length <= MOST_TILES;
@@ -723,16 +725,6 @@ export class EuriborCard extends LitElement {
         this.renderRoot.querySelector(".look-dialog")?.replaceChildren();
         this.inner = undefined;
         this.renderRoot.querySelector<HTMLElement>(".look-line")?.focus();
-    };
-
-    /** A tap on the backdrop, outside the dialog's box, closes it. */
-    private readonly wholeClicked = (event: MouseEvent): void => {
-        const dialog = event.currentTarget as HTMLDialogElement;
-        const box = dialog.getBoundingClientRect();
-        const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
-        if (event.target === dialog && outside) {
-            dialog.close();
-        }
     };
 
     // ---- The data ----

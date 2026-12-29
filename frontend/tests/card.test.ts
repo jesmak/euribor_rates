@@ -188,6 +188,10 @@ describe("the header", () => {
         expect(texts(await card({ title: " " }), ".look-title")).toEqual([""]);
     });
 
+    it("shows a title given as a number", async () => {
+        expect(texts(await card({ title: 2026 as unknown as string }), ".look-title")).toEqual(["2026"]);
+    });
+
     it("says when the rate is old in place of its day", async () => {
         expect(texts(await card(), ".look-sub")).toEqual(["Rate of 12/11"]);
         vi.setSystemTime(new Date("2026-12-20T09:00:00Z"));
@@ -279,6 +283,21 @@ describe("the line", () => {
         await settle(inner);
         expect(texts(inner, ".look-title")).toEqual(["Euribor 12 months"]);
         expect(inner.renderRoot.querySelectorAll(".tile")).toHaveLength(2);
+    });
+
+    it("keeps the whole card open when a press in it ends beside it", async () => {
+        const element = await card({ layout: "line" });
+        element.renderRoot.querySelector<HTMLElement>(".look-line")?.click();
+        const dialog = element.renderRoot.querySelector("dialog")!;
+        expect(dialog.open).toBe(true);
+        const press = (target: Element, clientX: number) =>
+            target.dispatchEvent(new PointerEvent("pointerdown", { clientX, bubbles: true }));
+        press(dialog.firstElementChild!, 0);
+        dialog.dispatchEvent(new MouseEvent("click", { clientX: 50 }));
+        expect(dialog.open).toBe(true);
+        press(dialog, 50);
+        dialog.dispatchEvent(new MouseEvent("click", { clientX: 50 }));
+        expect(dialog.open).toBe(false);
     });
 
     it("closes the whole card when it leaves the page, so it doesn't come back open", async () => {

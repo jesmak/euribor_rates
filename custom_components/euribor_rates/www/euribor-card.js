@@ -1,4 +1,4 @@
-/*! euribor-card 2.4.0 | MIT License */
+/*! euribor-card 2.4.1 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -900,7 +900,7 @@ function lockMarkers(input, s4) {
 }
 
 // src/const.ts
-var CARD_VERSION = "2.4.0";
+var CARD_VERSION = "2.4.1";
 var LOAN_COLORS = [
   "var(--euribor-card-loan-1, var(--orange-color, #ff9800))",
   "var(--euribor-card-loan-2, var(--teal-color, #009688))",
@@ -1983,6 +1983,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
             var(--primary-background-color, #fff);
         color: var(--primary-text-color);
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+        /* The dialog itself takes the focus after a press on nothing in it, and a key then outlines all of it. */
+        outline: none;
         animation: look-dialog-in var(--ha-animation-duration-normal, 250ms) ease;
     }
 
@@ -2038,9 +2040,20 @@ function placeDialog(dialog, line) {
   const width = Math.min(Math.max(box.width, DIALOG_MIN_PX), window.innerWidth - 2 * DIALOG_EDGE_PX);
   dialog.style.width = `${width}px`;
   dialog.style.left = `${Math.min(Math.max(box.left, DIALOG_EDGE_PX), window.innerWidth - width - DIALOG_EDGE_PX)}px`;
-  const height = dialog.offsetHeight;
-  const top = box.top + height <= window.innerHeight - DIALOG_EDGE_PX ? box.top : box.bottom - height;
-  dialog.style.top = `${Math.max(top, DIALOG_EDGE_PX)}px`;
+  const lowest = window.innerHeight - dialog.offsetHeight - DIALOG_EDGE_PX;
+  dialog.style.top = `${Math.max(Math.min(box.top, lowest), DIALOG_EDGE_PX)}px`;
+}
+var pressedBeside = /* @__PURE__ */ new WeakSet();
+function closeBeside(event) {
+  const dialog = event.currentTarget;
+  const { clientX: x2, clientY: y3 } = event;
+  const box = dialog.getBoundingClientRect();
+  const beside = event.target === dialog && (x2 < box.left || x2 > box.right || y3 < box.top || y3 > box.bottom);
+  if (event.type === "pointerdown") {
+    pressedBeside[beside ? "add" : "delete"](dialog);
+  } else if (beside && pressedBeside.has(dialog)) {
+    dialog.close();
+  }
 }
 
 // src/side-scroll.ts
@@ -2676,15 +2689,6 @@ var EuriborCard = class extends i4 {
       this.inner = void 0;
       this.renderRoot.querySelector(".look-line")?.focus();
     };
-    /** A tap on the backdrop, outside the dialog's box, closes it. */
-    this.wholeClicked = (event) => {
-      const dialog = event.currentTarget;
-      const box = dialog.getBoundingClientRect();
-      const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
-      if (event.target === dialog && outside) {
-        dialog.close();
-      }
-    };
     new SideScroll(this, () => this.renderRoot?.querySelectorAll(".look-side-scroll") ?? []);
   }
   static getConfigElement() {
@@ -2719,7 +2723,7 @@ var EuriborCard = class extends i4 {
     if (config.range !== this.config?.range) {
       this.range = void 0;
     }
-    this.config = { ...config };
+    this.config = { ...config, title: config.title == null ? void 0 : String(config.title) };
   }
   // ---- The height ----
   getCardSize() {
@@ -2823,7 +2827,8 @@ var EuriborCard = class extends i4 {
                     class="look-dialog"
                     aria-label=${this.name(found)}
                     @close=${this.wholeClosed}
-                    @click=${this.wholeClicked}
+                    @pointerdown=${closeBeside}
+                    @click=${closeBeside}
                 ></dialog>`;
     }
     const tiles = found.loans.length <= MOST_TILES;
