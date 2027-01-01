@@ -117,7 +117,7 @@ async def test_an_unchanged_series_is_not_downloaded_again(
     ecb.get(ECB_URL, status=304)
     freezer.tick(timedelta(hours=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     [call] = [call for call in ecb.mock_calls if str(call[1]) == ECB_URL]
     assert call[3]["If-Modified-Since"] == LAST_MODIFIED

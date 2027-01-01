@@ -147,7 +147,7 @@ async def test_the_published_time_moves_only_with_a_new_day(
         euribor.get(CSV_URL, content=csv_file(rows), headers={"ETag": etag, "Last-Modified": modified})
         freezer.tick(timedelta(hours=1))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
         return hass.states.get(PUBLISHED).state
 
     # Saved again with the same rates, as the bank does a few times a day.
@@ -233,7 +233,7 @@ async def test_the_sensors_are_unavailable_while_the_site_is_down(
     euribor.get(CSV_URL, status=503)
     freezer.tick(timedelta(hours=4))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert len(euribor.mock_calls) > 0, "the scheduled update has to have run"
     assert not next(iter(entry.runtime_data.coordinators.values())).last_update_success
@@ -260,7 +260,7 @@ async def test_an_unchanged_file_writes_nothing_again(
     euribor.get(CSV_URL, status=304)
     freezer.tick(timedelta(hours=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert len(euribor.mock_calls) == 1, "the scheduled update has to have run"
     assert written == []
